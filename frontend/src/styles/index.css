@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --rv-bg-main: #F7F9FC;
+    --rv-bg-surface: #FFFFFF;
+    --rv-bg-subtle: #F1F5F9;
+    --rv-primary: #2563EB;
+    --rv-secondary: #3B82F6;
+    --rv-cyan: #0891B2;
+    --rv-text-primary: #172033;
+    --rv-text-secondary: #64748B;
+    --rv-text-muted: #94A3B8;
+    --rv-border: #E5EAF1;
+    --rv-positive: #16A34A;
+    --rv-negative: #DC2626;
+    --rv-warning: #D97706;
+    --rv-radius-sm: 10px;
+    --rv-radius-md: 12px;
+    --rv-radius-lg: 14px;
+    --rv-shadow-card: 0 1px 2px 0 rgba(23, 32, 51, 0.04), 0 4px 12px -2px rgba(23, 32, 51, 0.03);
+    --rv-shadow-elevated: 0 10px 25px -5px rgba(23, 32, 51, 0.08), 0 4px 10px -4px rgba(23, 32, 51, 0.04);
+    color-scheme: light;
+  }
+
+  * {
+    border-color: var(--rv-border);
+  }
+
+  html,
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--rv-bg-main);
+    color: var(--rv-text-primary);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+}
+
+.rv-card {
+  background-color: var(--rv-bg-surface);
+  border: 1px solid var(--rv-border);
+  border-radius: var(--rv-radius-md);
+  box-shadow: var(--rv-shadow-card);
+}
+
+.rv-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle institutional scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}

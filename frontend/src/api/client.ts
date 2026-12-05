@@ -1,0 +1,130 @@
+import { z } from 'zod';
+import { supabase } from '@/api/supabase';
+
+export interface HealthStatusResponse {
+  status: string;
+  service: string;
+  version: string;
+  environment: string;
+  timestamp: string;
+  subsystems: {
+    api: string;
+    database: string;
+    quantitative_engine: string;
+    ai_engine: string;
+  };
+  supabase: {
+    configured: boolean;
+    reachable: boolean;
+    project_id: string | null;
+    url: string | null;
+  };
+}
+
+export class ApiClientError extends Error {
+  status: number;
+  code: string;
+  details?: unknown;
+
+  constructor(message: string, status: number, code = 'api_error', details?: unknown) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+
+  if (supabase) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      // Ignore session lookup errors; unauthenticated callers still hit public endpoints
+    }
+  }
+  return headers;
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  schema?: z.ZodType<T>
+): Promise<T> {
+  const headers = await getAuthHeaders();
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      ...headers,
+      ...(options.headers as Record<string, string> | undefined),
+    },
+  });
+
+  const payload = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const errObj = payload?.error;
+    throw new ApiClientError(
+      errObj?.message || `API request failed (${response.status})`,
+      response.status,
+      errObj?.code || 'http_error',
+      errObj?.details
+    );
+  }
+
+  if (schema) {
+    return schema.parse(payload);
+  }
+  return payload as T;
+}
+
+export function apiGet<T>(path: string, schema?: z.ZodType<T>): Promise<T> {
+  return request<T>(path, { method: 'GET' }, schema);
+}
+
+export function apiPost<T>(path: string, body: unknown, schema?: z.ZodType<T>): Promise<T> {
+  return request<T>(path, { method: 'POST', body: JSON.stringify(body) }, schema);
+}
+
+export function apiPatch<T>(path: string, body: unknown, schema?: z.ZodType<T>): Promise<T> {
+  return request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }, schema);
+}
+
+export function apiDelete<T>(path: string, schema?: z.ZodType<T>): Promise<T> {
+  return request<T>(path, { method: 'DELETE' }, schema);
+}
+
+const healthSchema = z.object({
+  status: z.string(),
+  service: z.string(),
+  version: z.string(),
+  environment: z.string(),
+  timestamp: z.string(),
+  subsystems: z.object({
+    api: z.string(),
+    database: z.string(),
+    quantitative_engine: z.string(),
+    ai_engine: z.string(),
+  }),
+  supabase: z.object({
+    configured: z.boolean(),
+    reachable: z.boolean(),
+    project_id: z.string().nullable(),
+    url: z.string().nullable(),
+  }),
+});
+
+export function fetchBackendHealth(): Promise<HealthStatusResponse> {
+  return apiGet<HealthStatusResponse>('/health', healthSchema);
+}
