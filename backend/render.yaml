@@ -7,12 +7,28 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.6
       - key: APP_ENV
         value: production
       - key: DEBUG
         value: "false"
+      - key: ENABLE_MOCK_DATA
+        value: "false"
       - key: OPENAI_MODEL
         value: gpt-4o-mini
+      - key: MARKET_DATA_PROVIDER
+        value: yahoo
+      - key: NEWS_DATA_PROVIDER
+        value: rss
+      - key: CLIMATE_DATA_PROVIDER
+        value: nasa_eonet
+      - key: ECONOMIC_DATA_PROVIDER
+        value: worldbank
+      - key: FRONTEND_URL
+        sync: false
+      - key: BACKEND_CORS_ORIGINS
+        sync: false
       - key: SUPABASE_PROJECT_ID
         sync: false
       - key: SUPABASE_URL
@@ -23,5 +39,11 @@ services:
         sync: false
       - key: OPENAI_API_KEY
         sync: false
-      - key: BACKEND_CORS_ORIGINS
+      - key: ALPHA_VANTAGE_API_KEY
+        sync: false
+      - key: TWELVE_DATA_API_KEY
+        sync: false
+      - key: FMP_API_KEY
+        sync: false
+      - key: NEWS_API_KEY
         sync: false

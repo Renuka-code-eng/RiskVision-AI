@@ -50,7 +50,7 @@ export function AiInsightCard({
               {title}
             </h3>
             {subtitle && (
-              <p className={cn('text-xs', isHero ? 'text-[#94A3B8]' : 'text-[#64748B]')}>
+              <p className={cn('text-xs', isHero ? 'text-[#CBD5E1]' : 'text-[#64748B]')}>
                 {subtitle}
               </p>
             )}
@@ -62,7 +62,7 @@ export function AiInsightCard({
       <p
         className={cn(
           'mt-3.5 text-xs sm:text-[13px] leading-relaxed',
-          isHero ? 'text-slate-200' : 'text-[#475569]'
+          isHero ? 'text-[#E2E8F0]' : 'text-[#475569]'
         )}
       >
         {summary}
@@ -73,7 +73,7 @@ export function AiInsightCard({
           <p
             className={cn(
               'text-[11px] font-semibold uppercase tracking-wider',
-              isHero ? 'text-[#94A3B8]' : 'text-[#64748B]'
+              isHero ? 'text-[#CBD5E1]' : 'text-[#64748B]'
             )}
           >
             Verified Factual Inputs
@@ -85,7 +85,7 @@ export function AiInsightCard({
                 className={cn(
                   'rounded-[8px] px-3 py-2 text-xs',
                   isHero
-                    ? 'bg-white/5 border border-white/10 text-slate-200'
+                    ? 'bg-white/10 border border-white/15 text-[#F8FAFC]'
                     : 'bg-[#F7F9FC] border border-[#E5EAF1] text-[#172033]'
                 )}
               >
@@ -100,7 +100,7 @@ export function AiInsightCard({
         <p
           className={cn(
             'mt-3.5 border-t pt-2.5 text-[11px]',
-            isHero ? 'border-white/10 text-[#94A3B8]' : 'border-[#E5EAF1] text-[#64748B]'
+            isHero ? 'border-white/15 text-[#CBD5E1]' : 'border-[#E5EAF1] text-[#64748B]'
           )}
         >
           <strong>Methodology & Uncertainty:</strong> {uncertaintyNote}

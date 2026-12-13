@@ -70,7 +70,11 @@ def normalize_news_article(raw: Dict[str, Any], meta: ProviderMetadata) -> Optio
     db_cat = NEWS_CATEGORY_TO_DB.get(raw_cat, "market")
     published_iso, ts_valid = parse_timestamp_safe(raw.get("published_at") or raw.get("publishedAt"))
 
-    quality = "sample" if not meta.is_live else ("verified" if ts_valid else "provisional")
+    explicit_q = str(raw.get("data_quality_status") or "").strip().lower()
+    if explicit_q == "unverified":
+        quality = "unverified"
+    else:
+        quality = "sample" if not meta.is_live else ("verified" if ts_valid else "provisional")
     dedup_id = compute_dedup_key([source_url])
 
     return {

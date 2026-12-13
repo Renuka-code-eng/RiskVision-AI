@@ -1,20 +1,20 @@
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   CheckCircle2,
   ChevronDown,
   Download,
   RefreshCw,
-  ShieldAlert,
   Sparkles,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { ApiClientError } from '@/api/client';
 import {
   Badge,
   Button,
   Card,
+  EmptyState,
   ErrorState,
   FilterBar,
   LoadingState,
@@ -22,29 +22,22 @@ import {
   PageHeader,
   ProgressBar,
   RiskBadge,
-  RiskScoreIndicator,
   SectionHeader,
   SelectDropdown,
 } from '@/components/common';
-import { AiInsightCard, AiResearchChatPanel, SourceCitationCard } from '@/components/ai';
-import { WorldRiskMap } from '@/components/charts';
+import { AiInsightCard, AiResearchChatPanel } from '@/components/ai';
+import { WorldRiskMap, type RegionPin } from '@/components/charts';
 import { SAMPLE_STOCKS } from '@/data/mockMarketData';
 import { useAppContext } from '@/contexts/AppContext';
 import {
   useAiUsage,
   useGenerateAiStockAnalysis,
+  useGlobalEventsFeed,
+  useStockBackendAnalytics,
   type StockIntelligenceResponse,
 } from '@/hooks/useRiskVisionApi';
 import { formatCurrency, formatSignedPercent } from '@/utils/format';
-
-const SENTIMENT_SERIES = [
-  { month: 'Jul', positive: 62, negative: 18 },
-  { month: 'Aug', positive: 58, negative: 24 },
-  { month: 'Sep', positive: 66, negative: 19 },
-  { month: 'Oct', positive: 61, negative: 28 },
-  { month: 'Nov', positive: 70, negative: 16 },
-  { month: 'Dec', positive: 68, negative: 18 },
-];
+import type { CurrencyCode, RiskLevel } from '@/types';
 
 function downloadTextFile(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -88,17 +81,59 @@ function buildMarkdownReport(res: StockIntelligenceResponse): string {
 export function AiStockIntelligencePage() {
   const { addToast } = useAppContext();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialSym = searchParams.get('symbol') || 'RELIANCE';
-  const [selectedSymbol, setSelectedSymbol] = React.useState(initialSym);
+  const urlSymbol = (searchParams.get('symbol') || 'RELIANCE').toUpperCase();
+  const [selectedSymbol, setSelectedSymbol] = React.useState(urlSymbol);
   const [period, setPeriod] = React.useState('3M');
   const [resultsBySymbol, setResultsBySymbol] = React.useState<
     Record<string, StockIntelligenceResponse>
   >({});
 
+  React.useEffect(() => {
+    setSelectedSymbol(urlSymbol);
+  }, [urlSymbol]);
+
   const stock = SAMPLE_STOCKS.find((s) => s.symbol === selectedSymbol) || SAMPLE_STOCKS[1];
+  const { data: quantResp, isLoading: quantLoading } = useStockBackendAnalytics(
+    stock.symbol,
+    stock.exchange,
+    period
+  );
+  const { data: eventsResp } = useGlobalEventsFeed();
   const generateStockAi = useGenerateAiStockAnalysis();
   const { data: usageData } = useAiUsage();
+
+  const quant = quantResp?.data;
+  const quantOk = Boolean(quant?.available);
   const aiResult = resultsBySymbol[stock.symbol];
+
+  const mapEvents: RegionPin[] = React.useMemo(
+    () =>
+      (eventsResp?.items ?? [])
+        .filter((e) => e.latitude != null && e.longitude != null)
+        .map((e, idx) => ({
+          id: `${e.title}-${idx}`,
+          name: e.title,
+          country: e.country,
+          region: e.region,
+          location: e.location,
+          latitude: Number(e.latitude),
+          longitude: Number(e.longitude),
+          category:
+            e.event_type === 'climate'
+              ? 'climate'
+              : e.event_type === 'political' || e.event_type === 'regulatory'
+                ? 'political'
+                : 'geopolitical',
+          level: e.severity as RiskLevel,
+          summary: e.summary,
+          sourceName: e.source_name,
+          sourceUrl: e.source_url,
+          timestamp: e.event_timestamp,
+          verificationStatus: e.detailed_verification_status,
+          evidenceNote: e.evidence_note,
+        })),
+    [eventsResp?.items]
+  );
 
   const handleGenerateAnalysis = async () => {
     try {
@@ -112,29 +147,42 @@ export function AiStockIntelligencePage() {
         title: `AI Intelligence Ready (${stock.symbol})`,
         description: result.cached
           ? 'Served validated cached analysis.'
-          : `Generated via ${result.model_name} with ${result.source_citations.length} verified sources.`,
+          : `Generated via ${result.model_name}.`,
         variant: 'success',
       });
     } catch (err) {
       addToast({
-        title: 'AI Generation Failed',
+        title: 'AI Synthesis Unavailable',
         description: err instanceof Error ? err.message : 'Unable to reach OpenAI backend endpoint.',
         variant: 'error',
       });
     }
   };
 
+  const aiErrObj = generateStockAi.error;
+  const aiQuotaExhausted =
+    aiErrObj instanceof ApiClientError && aiErrObj.code === 'AI_PROVIDER_QUOTA_EXHAUSTED';
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="AI Stock Intelligence"
-        description="Evidence-backed equity intelligence separating verified quantitative metrics, retrieved news citations, and scenario analysis."
+        description="Evidence-backed equity intelligence separating verified quantitative metrics, retrieved news, and scenario analysis."
         badge={
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={aiResult ? 'positive' : 'primary'}>
-              {aiResult ? `${aiResult.model_name} • ${aiResult.confidence_level.toUpperCase()} Confidence` : 'OpenAI GPT Ready'}
+              {aiResult
+                ? `${aiResult.model_name} • ${aiResult.confidence_level.toUpperCase()} Confidence`
+                : 'Quantitative Baseline Active'}
             </Badge>
-            <RiskBadge level={stock.riskLevel} />
+            {quant?.risk_score?.classification && (
+              <RiskBadge
+                level={
+                  (quant.risk_score.band_key as RiskLevel) || stock.riskLevel
+                }
+                customLabel={quant.risk_score.classification}
+              />
+            )}
             {usageData && (
               <Badge variant="neutral">
                 Quota: {usageData.remaining_daily_tokens.toLocaleString()} tokens left
@@ -208,7 +256,7 @@ export function AiStockIntelligencePage() {
                   : 'bg-[#F7F9FC] text-[#172033] border-[#E5EAF1] hover:border-[#CBD5E1]'
               }`}
             >
-              {s.symbol} ({formatSignedPercent(s.changePct)})
+              {s.symbol}.{s.exchange}
             </button>
           ))}
         </div>
@@ -231,13 +279,21 @@ export function AiStockIntelligencePage() {
 
       {generateStockAi.isError && (
         <ErrorState
-          title="OpenAI analysis request failed — quantitative metrics remain available below"
-          message={
-            generateStockAi.error instanceof Error
-              ? generateStockAi.error.message
-              : 'OpenAI API call failed. Quantitative engine metrics remain displayed.'
+          title={
+            aiQuotaExhausted
+              ? 'OpenAI API quota exhausted — quantitative metrics remain active below'
+              : 'AI synthesis unavailable — quantitative metrics remain active below'
           }
-          onRetry={() => void handleGenerateAnalysis()}
+          message={
+            aiErrObj instanceof Error
+              ? aiErrObj.message
+              : 'AI service could not complete analysis.'
+          }
+          onRetry={
+            aiErrObj instanceof ApiClientError && !aiErrObj.retryable
+              ? undefined
+              : () => void handleGenerateAnalysis()
+          }
         />
       )}
 
@@ -245,7 +301,7 @@ export function AiStockIntelligencePage() {
         <Card className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#2563EB]">
-              Retrieving quantitative risk metrics, news feeds, and generating validated OpenAI research...
+              Retrieving quantitative risk metrics, news feeds, and requesting structured AI research...
             </span>
             <Badge variant="primary">{stock.symbol} ({period})</Badge>
           </div>
@@ -253,43 +309,57 @@ export function AiStockIntelligencePage() {
         </Card>
       )}
 
-      {/* Main 12-Col Split Layout matching Gemini Screen 3 */}
+      {/* Main 12-Col Split Layout */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-8 space-y-5">
           {/* AI Executive Summary Hero */}
-          <AiInsightCard
-            variant="hero"
-            badgeLabel={
-              aiResult
-                ? `${aiResult.model_name} • ${aiResult.cached ? 'Cached' : 'Live'} • Coverage ${Math.round(aiResult.data_coverage * 100)}%`
-                : 'Quantitative Baseline (Click Generate for OpenAI)'
-            }
-            title={`AI Executive Summary — ${aiResult?.company ?? stock.name} (${stock.symbol}.${stock.exchange})`}
-            subtitle={`Current Price: ${formatCurrency(stock.price, stock.currency)} • Stability: ${stock.stabilityClass}`}
-            summary={
-              aiResult
-                ? `${aiResult.executive_summary.company_overview} ${aiResult.executive_summary.current_financial_position} ${aiResult.executive_summary.volatility_assessment}`
-                : `${stock.name} exhibits a composite risk score of ${stock.riskScore}/100 (${stock.riskLevel}) with annualized volatility of ${stock.volatilityAnnualized}% and a 1Y beta of ${stock.beta}. Click "Generate AI Stock Analysis" above to run live OpenAI ChatGPT synthesis over backend-retrieved analytics, macro data, and verified news.`
-            }
-            facts={
-              aiResult
-                ? [
-                    ...aiResult.executive_summary.positive_factors.slice(0, 2).map((f) => `+ ${f}`),
-                    ...aiResult.executive_summary.main_risks.slice(0, 2).map((r) => `! ${r}`),
-                  ]
-                : [
-                    `P/E Multiple: ${stock.peRatio}x | P/B: ${stock.pbRatio}x`,
-                    `Sharpe Ratio: ${stock.sharpeRatio} | Max Drawdown: ${stock.maxDrawdownPct}%`,
-                    `Primary Sector: ${stock.sector} (${stock.country})`,
-                    `Market Cap: ${stock.marketCap} | Div Yield: ${stock.dividendYield}%`,
-                  ]
-            }
-            uncertaintyNote={
-              aiResult
-                ? `${aiResult.executive_summary.uncertainties.join(' ')} ${aiResult.disclaimer}`
-                : 'Informational research baseline. Click "Generate AI Stock Analysis" to synthesize verified external news, geopolitical, and climate evidence via OpenAI.'
-            }
-          />
+          {quantLoading ? (
+            <LoadingState variant="panel" />
+          ) : (
+            <AiInsightCard
+              variant="hero"
+              badgeLabel={
+                aiResult
+                  ? `${aiResult.model_name} • ${aiResult.cached ? 'Cached' : 'Live'}`
+                  : quantOk
+                    ? 'Quantitative Context Loaded'
+                    : 'Live Market Data Unavailable'
+              }
+              title={`AI Executive Summary — ${aiResult?.company ?? stock.name} (${stock.symbol}.${stock.exchange})`}
+              subtitle={
+                quantOk && quant?.latest_price != null
+                  ? `Latest Price: ${formatCurrency(quant.latest_price, (quant.currency as CurrencyCode) || stock.currency)} • Source: ${quant.freshness.provider_name}`
+                  : 'Live market quote unavailable'
+              }
+              summary={
+                aiResult
+                  ? `${aiResult.executive_summary.company_overview} ${aiResult.executive_summary.current_financial_position} ${aiResult.executive_summary.volatility_assessment}`
+                  : quantOk
+                    ? `${stock.name} Quantitative Snapshot (${period}): Return ${formatSignedPercent(quant?.performance?.total_return_percent ?? 0)}, Annualized Volatility ${quant?.volatility?.annualized_volatility_percent?.toFixed(2) ?? '—'}%, Max Drawdown ${quant?.drawdown?.max_drawdown_percent?.toFixed(2) ?? '—'}%. Click "Generate AI Stock Analysis" above when OpenAI API billing is active.`
+                    : `Live market bars could not be loaded for ${stock.symbol}.${stock.exchange}.`
+              }
+              facts={
+                aiResult
+                  ? [
+                      ...aiResult.executive_summary.positive_factors.slice(0, 2).map((f) => `+ ${f}`),
+                      ...aiResult.executive_summary.main_risks.slice(0, 2).map((r) => `! ${r}`),
+                    ]
+                  : quantOk
+                    ? [
+                        `Composite Risk Score: ${quant?.risk_score?.score ?? '—'}/100 (${quant?.risk_score?.classification ?? 'N/A'})`,
+                        `Sharpe Ratio: ${quant?.sharpe?.sharpe_ratio ?? '—'} | CAGR: ${quant?.performance?.cagr_percent?.toFixed(2) ?? '—'}%`,
+                        `Primary Sector: ${stock.sector} (${stock.country})`,
+                        `Observations: ${quant?.bars?.length ?? 0} verified sessions`,
+                      ]
+                    : undefined
+              }
+              uncertaintyNote={
+                aiResult
+                  ? `${aiResult.executive_summary.uncertainties.join(' ')} ${aiResult.disclaimer}`
+                  : 'Quantitative calculations run deterministically on backend OHLCV bars; AI narrative requires active OpenAI API quota.'
+              }
+            />
+          )}
 
           {/* Bullish / Base / Bearish Evidence-Based Scenarios */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -301,7 +371,7 @@ export function AiStockIntelligencePage() {
               <p className="text-xs font-semibold text-[#172033]">
                 {aiResult
                   ? aiResult.bullish_scenario.short_term_outlook
-                  : 'Run AI Analysis for evidence-based bullish drivers (no fabricated price targets).'}
+                  : 'Run AI Stock Analysis for evidence-based bullish assumptions.'}
               </p>
               {aiResult && (
                 <ul className="space-y-1 text-[11px] text-[#64748B] list-disc pl-4">
@@ -320,7 +390,7 @@ export function AiStockIntelligencePage() {
               <p className="text-xs font-semibold text-[#172033]">
                 {aiResult
                   ? aiResult.base_scenario.short_term_outlook
-                  : 'Steady-state baseline assuming consensus operating stability and unchanged rates.'}
+                  : 'Run AI Stock Analysis for steady-state baseline drivers.'}
               </p>
               {aiResult && (
                 <ul className="space-y-1 text-[11px] text-[#64748B] list-disc pl-4">
@@ -339,7 +409,7 @@ export function AiStockIntelligencePage() {
               <p className="text-xs font-semibold text-[#172033]">
                 {aiResult
                   ? aiResult.bearish_scenario.short_term_outlook
-                  : 'Downside risk transmission from corridor friction, margin squeeze, or volatility spikes.'}
+                  : 'Run AI Stock Analysis for downside risk scenarios.'}
               </p>
               {aiResult && (
                 <ul className="space-y-1 text-[11px] text-[#64748B] list-disc pl-4">
@@ -356,24 +426,39 @@ export function AiStockIntelligencePage() {
             <Card className="space-y-3">
               <SectionHeader
                 title="Historical Performance Intelligence"
-                subtitle="Return distribution & stability attribution"
+                subtitle="Computed return distribution & stability attribution"
               />
-              <p className="text-xs text-[#475569] leading-relaxed">
-                {aiResult ? (
-                  aiResult.historical_performance.narrative
-                ) : (
-                  <>
-                    Over the trailing observation window, {stock.symbol} recorded a peak-to-trough
-                    drawdown of <strong className="text-[#DC2626]">{stock.maxDrawdownPct}%</strong> with
-                    annualized volatility of <strong>{stock.volatilityAnnualized}%</strong> (Sharpe{' '}
-                    {stock.sharpeRatio}).
-                  </>
-                )}
-              </p>
+              {quantOk && quant?.drawdown && quant?.volatility ? (
+                <>
+                  <p className="text-xs text-[#475569] leading-relaxed">
+                    {aiResult ? (
+                      aiResult.historical_performance.narrative
+                    ) : (
+                      <>
+                        Over the {period} window, {stock.symbol} recorded a peak-to-trough drawdown of{' '}
+                        <strong className="text-[#DC2626]">
+                          {quant.drawdown.max_drawdown_percent.toFixed(2)}%
+                        </strong>{' '}
+                        with annualized volatility of{' '}
+                        <strong>{quant.volatility.annualized_volatility_percent.toFixed(2)}%</strong>{' '}
+                        (Sharpe {quant.sharpe?.sharpe_ratio ?? '—'}).
+                      </>
+                    )}
+                  </p>
+                  <ProgressBar
+                    label="Data Coverage"
+                    value={Math.round((quant.freshness.data_coverage || 1) * 100)}
+                    valueLabel={`${Math.round((quant.freshness.data_coverage || 1) * 100)}%`}
+                    tone="positive"
+                  />
+                </>
+              ) : (
+                <EmptyState title="Live market data unavailable" description="Historical bars unavailable from provider." />
+              )}
               {aiResult && (
                 <details className="rounded-[8px] border border-[#E5EAF1] bg-[#F7F9FC] p-2.5 text-xs">
                   <summary className="flex items-center justify-between cursor-pointer font-semibold text-[#172033]">
-                    Expand Drawdown, Volatility & Benchmark Attribution
+                    Expand Volatility & Drawdown Attribution
                     <ChevronDown className="h-3.5 w-3.5 text-[#64748B]" />
                   </summary>
                   <div className="mt-2 space-y-1.5 text-[11px] text-[#475569]">
@@ -383,14 +468,12 @@ export function AiStockIntelligencePage() {
                   </div>
                 </details>
               )}
-              <ProgressBar label="Trend Consistency" value={72} valueLabel="72 / 100" tone="positive" />
-              <ProgressBar label="Drawdown Recovery Speed" value={64} valueLabel="64 / 100" tone="primary" />
             </Card>
 
             <Card className="space-y-3">
               <SectionHeader
                 title="News Sentiment & Financial Impact"
-                subtitle="Separated sentiment vs fundamental impact"
+                subtitle="Separated sentiment vs operational impact"
               />
               {aiResult && aiResult.news_analysis.length > 0 ? (
                 <div className="space-y-2.5 max-h-[240px] overflow-y-auto pr-1">
@@ -406,8 +489,8 @@ export function AiStockIntelligencePage() {
                             item.sentiment === 'positive'
                               ? 'positive'
                               : item.sentiment === 'negative'
-                              ? 'negative'
-                              : 'neutral'
+                                ? 'negative'
+                                : 'neutral'
                           }
                         >
                           {item.sentiment}
@@ -415,108 +498,65 @@ export function AiStockIntelligencePage() {
                       </summary>
                       <div className="mt-2 space-y-1 text-[11px] text-[#475569]">
                         <p><strong>Impact:</strong> {item.potential_impact} — {item.why_it_matters}</p>
-                        <p><strong>Operations / Metrics:</strong> {item.affected_operations} | {item.affected_financial_metrics}</p>
+                        <p><strong>Metrics:</strong> {item.affected_financial_metrics}</p>
                         <p><strong>Contradictory Evidence:</strong> {item.contradictory_evidence}</p>
                       </div>
                     </details>
                   ))}
                 </div>
               ) : (
-                <div className="h-[150px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={SENTIMENT_SERIES}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E5EAF1" vertical={false} />
-                      <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                      <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} width={32} />
-                      <Tooltip contentStyle={{ borderRadius: '10px', borderColor: '#E5EAF1', fontSize: '12px' }} />
-                      <Area type="monotone" dataKey="positive" name="Positive %" stroke="#16A34A" fill="#16A34A" fillOpacity={0.14} />
-                      <Area type="monotone" dataKey="negative" name="Negative %" stroke="#DC2626" fill="#DC2626" fillOpacity={0.12} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
+                <EmptyState
+                  title="AI news impact analysis not yet generated"
+                  description="Click Generate AI Stock Analysis above once OpenAI credits are active to synthesize retrieved news impacts."
+                />
               )}
             </Card>
           </div>
 
-          {/* Political / Geopolitical / Climate Risk */}
+          {/* Interactive Geographic Map of Live Global Risk Events */}
           <Card className="space-y-4">
             <SectionHeader
-              title="Political, Geopolitical & Climate Risk Exposure"
-              subtitle="External macro & environmental risk dimensions (physical vs transition separated)"
+              title="Global Political, Geopolitical & Climate Event Map"
+              subtitle="Real geo-tagged news & environmental hazards (zero fabricated markers)"
             />
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-              <div className="md:col-span-7">
-                <WorldRiskMap selectedRegionId="in" />
-              </div>
-              <div className="md:col-span-5 grid grid-cols-3 md:grid-cols-1 gap-3">
-                <div className="flex items-center justify-between rounded-[10px] border border-[#E5EAF1] p-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#172033]">Political Risk</p>
-                    <p className="text-[11px] text-[#64748B]">
-                      {aiResult ? aiResult.political_risk.evidence_status : 'Tax & Regulatory'}
-                    </p>
-                  </div>
-                  <RiskScoreIndicator score={34} size="sm" />
-                </div>
-                <div className="flex items-center justify-between rounded-[10px] border border-[#E5EAF1] p-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#172033]">Geopolitical</p>
-                    <p className="text-[11px] text-[#64748B]">
-                      {aiResult ? aiResult.geopolitical_risk.evidence_status : 'Trade & Freight'}
-                    </p>
-                  </div>
-                  <RiskScoreIndicator score={52} size="sm" />
-                </div>
-                <div className="flex items-center justify-between rounded-[10px] border border-[#E5EAF1] p-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#172033]">Climate Risk</p>
-                    <p className="text-[11px] text-[#64748B]">
-                      {aiResult ? aiResult.climate_risk.evidence_status : 'Physical & Transition'}
-                    </p>
-                  </div>
-                  <RiskScoreIndicator score={46} size="sm" />
-                </div>
-              </div>
-            </div>
-
-            {aiResult && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
-                <details className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3 text-xs">
-                  <summary className="cursor-pointer font-semibold text-[#172033]">Political Details</summary>
-                  <p className="mt-2 text-[11px] text-[#475569]">{aiResult.political_risk.summary}</p>
-                  <p className="mt-1 text-[11px] text-[#64748B]"><strong>Exposure:</strong> {aiResult.political_risk.company_exposure}</p>
-                </details>
-                <details className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3 text-xs">
-                  <summary className="cursor-pointer font-semibold text-[#172033]">Geopolitical Details</summary>
-                  <p className="mt-2 text-[11px] text-[#475569]">{aiResult.geopolitical_risk.summary}</p>
-                  <p className="mt-1 text-[11px] text-[#64748B]"><strong>Exposure:</strong> {aiResult.geopolitical_risk.company_exposure}</p>
-                </details>
-                <details className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3 text-xs">
-                  <summary className="cursor-pointer font-semibold text-[#172033]">Climate (Physical vs Transition)</summary>
-                  <p className="mt-2 text-[11px] text-[#475569]"><strong>Physical:</strong> {aiResult.climate_risk.physical_risks}</p>
-                  <p className="mt-1 text-[11px] text-[#475569]"><strong>Transition:</strong> {aiResult.climate_risk.transition_risks}</p>
-                </details>
-              </div>
-            )}
+            <WorldRiskMap events={mapEvents} heightClass="h-[300px]" />
           </Card>
 
-          {/* Financial Health & Potential Loss Analysis */}
+          {/* Quantitative Risk Metrics Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <MetricCard title="Financial Health" value={`${stock.roe}% ROE`} deltaType="positive" subtitle={`D/E: ${stock.debtToEquity}`} />
-            <MetricCard title="Volatility (Ann.)" value={`${stock.volatilityAnnualized}%`} deltaType="negative" subtitle={`Beta: ${stock.beta}`} />
-            <MetricCard title="Max Drawdown" value={`${stock.maxDrawdownPct}%`} deltaType="negative" subtitle="Historical Peak-Trough" />
             <MetricCard
-              title="Confidence / Coverage"
-              value={aiResult ? aiResult.confidence_level.toUpperCase() : `${stock.riskScore}/100`}
-              subtitle={aiResult ? `${Math.round(aiResult.data_coverage * 100)}% context coverage` : stock.stabilityClass}
+              title="Annualized Return"
+              value={quantOk && quant?.performance ? `${quant.performance.cagr_percent.toFixed(2)}%` : 'Unavailable'}
+              subtitle="CAGR over window"
+            />
+            <MetricCard
+              title="Volatility (Ann.)"
+              value={quantOk && quant?.volatility ? `${quant.volatility.annualized_volatility_percent.toFixed(2)}%` : 'Unavailable'}
+              deltaType="negative"
+              subtitle="252d convention"
+            />
+            <MetricCard
+              title="Max Drawdown"
+              value={quantOk && quant?.drawdown ? `${quant.drawdown.max_drawdown_percent.toFixed(2)}%` : 'Unavailable'}
+              deltaType="negative"
+              subtitle="Historical Peak-Trough"
+            />
+            <MetricCard
+              title="Composite Score"
+              value={
+                quantOk && quant?.risk_score?.score != null
+                  ? `${Math.round(quant.risk_score.score)}/100`
+                  : 'Unavailable'
+              }
+              subtitle={quant?.risk_score?.classification || 'Quantitative Risk'}
             />
           </div>
 
           {aiResult && (
             <Card className="space-y-3">
               <SectionHeader
-                title="Financial Health & Potential Loss Breakdown"
-                subtitle="Clearly distinguishing observed historical losses vs hypothetical VaR/ES estimates"
+                title="Potential Loss Breakdown"
+                subtitle="Observed historical drawdowns vs hypothetical VaR/ES tail estimates"
                 action={
                   <Button type="button" size="sm" variant="outline" onClick={() => void handleGenerateAnalysis()}>
                     <RefreshCw className="h-3 w-3 mr-1" /> Re-run
@@ -538,51 +578,6 @@ export function AiStockIntelligencePage() {
               </p>
             </Card>
           )}
-
-          {/* Final Stock Assessment & Source Citations */}
-          <Card className="space-y-4">
-            <SectionHeader
-              title="Verified Source Citations & Limitations"
-              subtitle="Attached strictly from backend-retrieved analytics, news, and event records"
-              action={<ShieldAlert className="h-4 w-4 text-[#2563EB]" />}
-            />
-            {aiResult ? (
-              <>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {aiResult.source_citations.map((c, idx) => (
-                    <SourceCitationCard
-                      key={`${c.title}-${idx}`}
-                      title={c.title}
-                      sourceType={c.source_type}
-                      publisher={c.publisher}
-                      timestamp={c.published_at || c.retrieved_at}
-                      url={c.source_url || undefined}
-                    />
-                  ))}
-                </div>
-                <div className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3 text-xs text-[#475569] space-y-1">
-                  <p className="font-semibold text-[#172033]">Disclosed Limitations & Key Watchpoints</p>
-                  <p><strong>Watchpoints:</strong> {aiResult.key_watchpoints.join(' • ')}</p>
-                  <p><strong>Limitations:</strong> {aiResult.limitations.join(' • ')}</p>
-                </div>
-              </>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <SourceCitationCard
-                  title={`${stock.name} Quantitative Analytics Baseline`}
-                  sourceType="calculation"
-                  publisher="RiskVision Quantitative Engine"
-                  timestamp="Current Session"
-                />
-                <SourceCitationCard
-                  title="Run AI Stock Analysis to attach live retrieved citations"
-                  sourceType="pending"
-                  publisher="Backend RAG Pipeline"
-                  timestamp="On Demand"
-                />
-              </div>
-            )}
-          </Card>
         </div>
 
         {/* Right Sticky Ask AI Panel */}

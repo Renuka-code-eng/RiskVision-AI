@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
+import { ApiClientError } from '@/api/client';
 import {
   Badge,
   Button,
@@ -36,14 +37,18 @@ export function GlobalNewsPage() {
   const newsAiMutation = useGenerateDomainAiInsight();
 
   const handleAnalyzeNews = async () => {
-    const res = await newsAiMutation.mutateAsync({
-      endpoint: 'news-impact',
-      payload: {
-        query: search || null,
-        category: category !== 'all' ? category : null,
-      },
-    });
-    setAiNewsInsight(res);
+    try {
+      const res = await newsAiMutation.mutateAsync({
+        endpoint: 'news-impact',
+        payload: {
+          query: search || null,
+          category: category !== 'all' ? category : null,
+        },
+      });
+      setAiNewsInsight(res);
+    } catch {
+      // Handled cleanly below without affecting independent news loading
+    }
   };
 
   const { data, isLoading, isError, refetch } = useNewsFeed({
@@ -69,16 +74,24 @@ export function GlobalNewsPage() {
           r.sentiment === 'negative' ? 'high' : r.sentiment === 'mixed' ? 'elevated' : 'moderate',
         relatedSymbols: r.related_symbols,
         publishedAt: r.published_at,
-        aiImpactNote: `${r.provider_name} • Retrieved ${new Date(r.retrieved_at).toLocaleString()}`,
+        aiImpactNote: `${r.provider_name} • Quality: ${r.data_quality_status} • ${new Date(r.retrieved_at).toLocaleString()}`,
       }));
   }, [data?.items, sentiment]);
+
+  const aiErr = newsAiMutation.error;
+  const aiQuotaExhausted =
+    aiErr instanceof ApiClientError && aiErr.code === 'AI_PROVIDER_QUOTA_EXHAUSTED';
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Global News & Event Intelligence"
-        description="Normalized financial and global news feed with source links, category/country/sentiment filtering, and freshness attribution."
-        badge={<Badge variant={data ? 'positive' : 'warning'}>Backend News Feed Connected</Badge>}
+        description="Independent financial and global news retrieval with source links, verification status, category/country/sentiment filtering, and optional AI synthesis."
+        badge={
+          <Badge variant={newsItems.length > 0 ? 'positive' : 'warning'}>
+            {newsItems.length > 0 ? `${newsItems.length} Live Articles` : 'News Feed Active'}
+          </Badge>
+        }
       />
 
       <DataFreshnessBanner
@@ -97,11 +110,9 @@ export function GlobalNewsPage() {
           onChange={setCategory}
           options={[
             { label: 'All Categories', value: 'all' },
-            { label: 'Financial Markets', value: 'financial_markets' },
-            { label: 'Corporate', value: 'corporate' },
             { label: 'Economy', value: 'economy' },
-            { label: 'Politics', value: 'politics' },
             { label: 'Geopolitics', value: 'geopolitics' },
+            { label: 'Politics', value: 'politics' },
             { label: 'Climate', value: 'climate' },
             { label: 'Technology', value: 'technology' },
             { label: 'Regulations', value: 'regulations' },
@@ -116,6 +127,8 @@ export function GlobalNewsPage() {
             { label: 'All Countries', value: 'all' },
             { label: 'India', value: 'India' },
             { label: 'United States', value: 'United States' },
+            { label: 'Europe', value: 'Europe' },
+            { label: 'China', value: 'China' },
             { label: 'Global', value: 'Global' },
           ]}
         />
@@ -156,8 +169,8 @@ export function GlobalNewsPage() {
             ))
           ) : (
             <EmptyState
-              title="No matching news items"
-              description="Clear one or more filters to view all normalized news and risk events."
+              title="No news articles available"
+              description="Clear filters or verify live news provider connectivity."
             />
           )}
         </div>
@@ -172,39 +185,47 @@ export function GlobalNewsPage() {
               onClick={() => void handleAnalyzeNews()}
             >
               <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-              {aiNewsInsight ? 'Refresh AI News Impact Analysis' : 'Analyze News Sentiment & Impact'}
+              {aiNewsInsight ? 'Refresh AI News Impact Analysis' : 'Optional: Analyze News Impact (AI)'}
             </Button>
 
             {newsAiMutation.isError && (
               <ErrorState
-                title="AI news synthesis failed"
+                title={
+                  aiQuotaExhausted
+                    ? 'AI synthesis unavailable (OpenAI quota exhausted)'
+                    : 'AI news synthesis unavailable'
+                }
                 message={
-                  newsAiMutation.error instanceof Error
-                    ? newsAiMutation.error.message
+                  aiErr instanceof Error
+                    ? `${aiErr.message} News retrieval on the left continues independently.`
                     : 'OpenAI news analysis unavailable.'
                 }
-                onRetry={() => void handleAnalyzeNews()}
+                onRetry={
+                  aiErr instanceof ApiClientError && !aiErr.retryable
+                    ? undefined
+                    : () => void handleAnalyzeNews()
+                }
               />
             )}
 
             <AiInsightCard
-              title="AI News Impact Synthesis"
-              badgeLabel={aiNewsInsight ? `${aiNewsInsight.model_name}` : 'OpenAI News RAG'}
+              title="AI News Impact Synthesis (Optional Layer)"
+              badgeLabel={aiNewsInsight ? `${aiNewsInsight.model_name}` : 'OpenAI Layer'}
               subtitle={
                 aiNewsInsight
                   ? `${aiNewsInsight.insight.confidence_level.toUpperCase()} Confidence`
-                  : 'Separated sentiment & operational impact'
+                  : 'News retrieval works independently of AI'
               }
               summary={
                 aiNewsInsight
                   ? `${aiNewsInsight.insight.executive_summary} ${aiNewsInsight.insight.financial_implications}`
-                  : 'Click "Analyze News Sentiment & Impact" to synthesize retrieved headlines with OpenAI while keeping facts separated from interpretation.'
+                  : 'Click "Optional: Analyze News Impact (AI)" when OpenAI API billing is active to synthesize cross-headline impact without replacing original news articles.'
               }
               facts={aiNewsInsight?.insight.factual_observations.slice(0, 4)}
               uncertaintyNote={
                 aiNewsInsight
                   ? aiNewsInsight.insight.uncertainty_disclosure
-                  : 'Sentiment polarity and financial impact are separated.'
+                  : 'Sentiment polarity and financial impact remain separated.'
               }
             />
 
@@ -228,7 +249,7 @@ export function GlobalNewsPage() {
           <Card className="space-y-3">
             <SectionHeader title="Event Timeline" subtitle="Chronological feed" />
             <div className="space-y-3 border-l-2 border-[#E5EAF1] pl-3.5">
-              {newsItems.map((n) => (
+              {newsItems.slice(0, 8).map((n) => (
                 <div key={`tl-${n.id}`} className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-semibold text-[#94A3B8]">

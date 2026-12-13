@@ -248,10 +248,13 @@ export function useDeleteAlert() {
 // --- Phase 4 & 5 Quantitative Analytics & Global Intelligence Queries ---
 
 export interface StockBackendAnalytics {
+  available?: boolean;
+  status_message?: string;
   symbol: string;
   exchange: string;
-  latest_price: number;
-  previous_close: number;
+  currency?: string;
+  latest_price: number | null;
+  previous_close: number | null;
   bars: { timestamp: string; open: number; high: number; low: number; close: number; volume: number }[];
   performance: {
     total_return_percent: number;
@@ -260,13 +263,13 @@ export interface StockBackendAnalytics {
     best_period_return: number;
     worst_period_return: number;
     recovery_duration_periods: number | null;
-  };
+  } | null;
   volatility: {
     annualized_volatility_percent: number;
     period_volatility: number;
     rolling_annualized_volatility: number[];
     trading_periods_per_year: number;
-  };
+  } | null;
   drawdown: {
     max_drawdown_percent: number;
     drawdown_magnitude_percent: number;
@@ -275,15 +278,15 @@ export interface StockBackendAnalytics {
     recovery_date: string | null;
     recovery_duration_periods: number | null;
     drawdown_series: number[];
-  };
-  sharpe: { sharpe_ratio: number | null; risk_free_rate: number };
+  } | null;
+  sharpe: { sharpe_ratio: number | null; risk_free_rate: number } | null;
   liquidity: {
     average_daily_volume: number;
     average_daily_turnover: number;
     amihud_illiquidity_per_million: number | null;
     liquidity_trend_percent: number | null;
     bid_ask_spread_bps: number | null;
-  };
+  } | null;
   risk_score: {
     score: number | null;
     classification: string | null;
@@ -291,7 +294,7 @@ export interface StockBackendAnalytics {
     data_coverage: number;
     methodology_version: string;
     methodology_notes?: string;
-  };
+  } | null;
   freshness: {
     last_updated_at: string;
     provider_name: string;
@@ -306,13 +309,16 @@ export interface StockBackendAnalytics {
 
 export function useStockBackendAnalytics(symbol: string, exchange = 'NSE', period = '3M') {
   return useQuery({
-    queryKey: ['stock-analytics', symbol, exchange, period],
+    queryKey: ['stock-analytics', symbol.toUpperCase(), exchange.toUpperCase(), period.toUpperCase()],
     queryFn: () =>
       apiGet<{ success: boolean; data: StockBackendAnalytics }>(
         `/stocks/${encodeURIComponent(symbol)}/analytics?exchange=${encodeURIComponent(exchange)}&period=${encodeURIComponent(period)}`
       ),
+    enabled: Boolean(symbol.trim()),
     retry: 1,
-    staleTime: 30_000,
+    staleTime: 60_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -419,12 +425,16 @@ export interface NormalizedGlobalEvent {
   summary: string;
   event_type: string;
   sub_category?: string | null;
+  hazard_class?: string | null;
   severity: 'low' | 'moderate' | 'elevated' | 'high' | 'critical';
   country: string;
   region: string;
   location?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   source_name: string;
   source_url?: string | null;
+  verification_status?: string;
   detailed_verification_status: string;
   affected_sectors: string[];
   related_companies: string[];
@@ -744,5 +754,173 @@ export function useAiUsage() {
     },
     enabled: isAuthenticated,
     retry: false,
+  });
+}
+
+// ============================================================================
+// Genuine Provider Market Data, Historical Fluctuations & Reports Hooks
+// ============================================================================
+
+export interface MarketQuoteItem {
+  symbol: string;
+  display_name: string;
+  name?: string;
+  sector?: string;
+  exchange: string;
+  region: string;
+  currency: string;
+  price: number | null;
+  previous_close: number | null;
+  change: number | null;
+  change_percent: number | null;
+  timestamp: string;
+  source: string;
+  classification: string;
+  market_status: string;
+  timezone: string;
+  sparkline: number[];
+  available: boolean;
+  status_message?: string | null;
+}
+
+export interface DashboardMarketSummaryResponse {
+  benchmarks: MarketQuoteItem[];
+  movers: MarketQuoteItem[];
+  benchmark_series: { label: string; nifty: number; sp500: number | null }[];
+  chart_period: string;
+  freshness: Record<string, unknown>;
+}
+
+export function useDashboardMarketSummary(period = '6M') {
+  return useQuery({
+    queryKey: ['dashboard-market-summary', period],
+    queryFn: async () => {
+      const res = await apiGet<ApiEnvelope<DashboardMarketSummaryResponse>>(
+        `/market/dashboard-summary?period=${encodeURIComponent(period)}`
+      );
+      return res.data;
+    },
+    staleTime: 60_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useMarketOverview(region = 'ALL') {
+  return useQuery({
+    queryKey: ['market-overview', region],
+    queryFn: async () => {
+      const res = await apiGet<
+        ApiEnvelope<{
+          indices: MarketQuoteItem[];
+          available_count: number;
+          total: number;
+          freshness: Record<string, unknown>;
+        }>
+      >(`/market/overview?region=${encodeURIComponent(region)}`);
+      return res.data;
+    },
+    staleTime: 60_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export interface HorizonPerformanceEntry {
+  available: boolean;
+  start_date?: string;
+  end_date?: string;
+  start_price?: number;
+  end_price?: number;
+  absolute_change?: number;
+  percentage_change?: number;
+  reason?: string;
+}
+
+export interface MarketHistoryResponse {
+  available: boolean;
+  symbol: string;
+  display_name?: string;
+  exchange: string;
+  currency?: string;
+  timezone?: string;
+  period: string;
+  interval?: string;
+  source?: string;
+  classification?: string;
+  is_delayed?: boolean;
+  last_updated_at?: string;
+  status_message?: string;
+  error_detail?: string;
+  bars: { timestamp: string; open: number; high: number; low: number; close: number; volume: number }[];
+  fluctuations: {
+    open_price: number;
+    period_open_price: number;
+    latest_price: number;
+    previous_close: number;
+    highest_price: number;
+    lowest_price: number;
+    absolute_change: number;
+    percentage_change: number;
+    session_change: number;
+    session_change_percent: number;
+    average_price: number;
+    total_volume: number;
+    latest_volume: number;
+    volatility_percent: number;
+    bar_count: number;
+  } | null;
+  performance_summary: Record<string, HorizonPerformanceEntry>;
+  warnings?: string[];
+}
+
+export function useMarketHistory(symbol: string, exchange = 'NSE', period = '3M') {
+  return useQuery({
+    queryKey: ['market-history', symbol.toUpperCase(), exchange.toUpperCase(), period.toUpperCase()],
+    queryFn: async () => {
+      const res = await apiGet<ApiEnvelope<MarketHistoryResponse>>(
+        `/market/history?symbol=${encodeURIComponent(symbol)}&exchange=${encodeURIComponent(exchange)}&period=${encodeURIComponent(period)}`
+      );
+      return res.data;
+    },
+    enabled: Boolean(symbol.trim()),
+    staleTime: 60_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export interface GeneratedReportResponse {
+  title: string;
+  report_type: string;
+  subject_symbol: string;
+  exchange: string;
+  analysis_period: string;
+  generated_at: string;
+  ai_generated: boolean;
+  ai_status: 'succeeded' | 'unavailable' | 'disabled';
+  ai_error?: { code: string; message: string; retryable: boolean; status_code: number } | null;
+  executive_summary: string;
+  quantitative_metrics: StockBackendAnalytics;
+  ai_analysis?: StockIntelligenceResponse | null;
+}
+
+export function useGenerateRiskReport() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      title?: string;
+      report_type: string;
+      subject_symbol: string;
+      exchange: string;
+      analysis_period: string;
+      include_ai?: boolean;
+    }) => {
+      const res = await apiPost<ApiEnvelope<GeneratedReportResponse>>('/reports/generate', payload);
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['risk-reports'] });
+    },
   });
 }

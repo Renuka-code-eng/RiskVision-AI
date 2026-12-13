@@ -1,12 +1,14 @@
 import * as React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BookmarkPlus, Cpu, ShieldAlert, Sparkles } from 'lucide-react';
+import { ApiClientError } from '@/api/client';
 import {
   Badge,
   Button,
   Card,
   DataFreshnessBanner,
   DateRangePicker,
+  EmptyState,
   ErrorState,
   FilterBar,
   LoadingState,
@@ -21,18 +23,19 @@ import {
 } from '@/components/common';
 import { AiInsightCard, SourceCitationCard } from '@/components/ai';
 import { LightweightPriceChart } from '@/components/charts';
-import { SAMPLE_NEWS, SAMPLE_STOCKS } from '@/data/mockMarketData';
+import { SAMPLE_STOCKS } from '@/data/mockMarketData';
 import { useAppContext } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   useAddWatchlistItem,
   useGenerateAiStockAnalysis,
+  useNewsFeed,
   useStockBackendAnalytics,
   useWatchlists,
   type StockIntelligenceResponse,
 } from '@/hooks/useRiskVisionApi';
 import { formatCurrency, formatSignedPercent } from '@/utils/format';
-import type { DateRangeValue } from '@/types';
+import type { CurrencyCode, DateRangeValue, NewsItem, RiskLevel } from '@/types';
 
 export function StockAnalysisPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -42,15 +45,23 @@ export function StockAnalysisPage() {
   const defaultWatchlistId = watchlists?.items?.[0]?.id ?? null;
   const addWatchlistItem = useAddWatchlistItem(defaultWatchlistId);
 
-  const initialQuery = searchParams.get('q') || '';
-  const initialSymbol = searchParams.get('symbol') || 'INFY';
+  const urlQuery = searchParams.get('q') || '';
+  const urlSymbol = (searchParams.get('symbol') || 'INFY').toUpperCase();
 
-  const [search, setSearch] = React.useState(initialQuery);
-  const [selectedSymbol, setSelectedSymbol] = React.useState(initialSymbol);
+  const [search, setSearch] = React.useState(urlQuery);
+  const [selectedSymbol, setSelectedSymbol] = React.useState(urlSymbol);
   const [chartMode, setChartMode] = React.useState<'candlestick' | 'area'>('candlestick');
   const [dateRange, setDateRange] = React.useState<DateRangeValue>({ preset: '3M' });
   const [quickAi, setQuickAi] = React.useState<Record<string, StockIntelligenceResponse>>({});
   const generateQuickAi = useGenerateAiStockAnalysis();
+
+  React.useEffect(() => {
+    setSelectedSymbol(urlSymbol);
+  }, [urlSymbol]);
+
+  React.useEffect(() => {
+    if (urlQuery) setSearch(urlQuery);
+  }, [urlQuery]);
 
   const matchingStocks = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -75,18 +86,39 @@ export function StockAnalysisPage() {
     refetch: refetchAnalytics,
   } = useStockBackendAnalytics(stock.symbol, stock.exchange, dateRange.preset);
 
+  const { data: newsResp } = useNewsFeed({ q: stock.symbol });
+
   const calc = backendResp?.data;
-  const chartData = calc?.bars?.length
-    ? calc.bars.map((b) => ({
-        time: b.timestamp,
+  const calcAvailable = Boolean(calc?.available && calc?.bars?.length);
+  const chartData = calcAvailable
+    ? calc!.bars.map((b) => ({
+        time: b.timestamp.slice(0, 10),
         open: b.open,
         high: b.high,
         low: b.low,
         close: b.close,
       }))
-    : stock.ohlcv;
+    : [];
 
-  const relatedNews = SAMPLE_NEWS.filter((n) => n.relatedSymbols.includes(stock.symbol));
+  const relatedNews: NewsItem[] = React.useMemo(
+    () =>
+      (newsResp?.items ?? []).slice(0, 5).map((r) => ({
+        id: r.external_id,
+        title: r.title,
+        summary: r.summary || '',
+        category: (r.category as NewsItem['category']) || 'market',
+        publisher: r.publisher,
+        sourceUrl: r.source_url,
+        country: r.country,
+        sentiment: r.sentiment,
+        impactLevel:
+          r.sentiment === 'negative' ? 'high' : r.sentiment === 'mixed' ? 'elevated' : 'moderate',
+        relatedSymbols: r.related_symbols,
+        publishedAt: r.published_at,
+        aiImpactNote: `${r.provider_name} • Retrieved ${new Date(r.retrieved_at).toLocaleDateString()}`,
+      })),
+    [newsResp?.items]
+  );
 
   const handleSelectStock = (symbol: string) => {
     setSelectedSymbol(symbol);
@@ -106,7 +138,7 @@ export function StockAnalysisPage() {
       await addWatchlistItem.mutateAsync({
         symbol: stock.symbol,
         exchange: stock.exchange,
-        risk_threshold: calc?.risk_score?.score ?? stock.riskScore,
+        risk_threshold: calc?.risk_score?.score ?? 50,
       });
       addToast({ title: `${stock.symbol} added to watchlist`, variant: 'success' });
     } catch (err) {
@@ -118,14 +150,31 @@ export function StockAnalysisPage() {
     }
   };
 
+  const handleQuickAi = async () => {
+    try {
+      const res = await generateQuickAi.mutateAsync({
+        symbol: stock.symbol,
+        exchange: stock.exchange,
+        period: dateRange.preset,
+      });
+      setQuickAi((prev) => ({ ...prev, [stock.symbol]: res }));
+    } catch {
+      // Visualized inside card ErrorState
+    }
+  };
+
+  const quickAiErr = generateQuickAi.error;
+  const quickAiQuota =
+    quickAiErr instanceof ApiClientError && quickAiErr.code === 'AI_PROVIDER_QUOTA_EXHAUSTED';
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Stock Analysis"
-        description="Backend-calculated return, volatility, drawdown, liquidity, and composite risk score."
+        description="Real provider OHLCV bars and deterministic Python/NumPy quantitative calculations."
         badge={
-          <Badge variant={calc ? 'positive' : 'warning'}>
-            {calc ? 'Backend Quant Engine Connected' : 'Fallback Preview'}
+          <Badge variant={calcAvailable ? 'positive' : 'warning'}>
+            {calcAvailable ? 'Live Quant Engine Connected' : 'Live Market Data Unavailable'}
           </Badge>
         }
         actions={
@@ -152,7 +201,7 @@ export function StockAnalysisPage() {
         freshness={calc?.freshness}
         warnings={calc?.warnings}
         methodology={
-          calc
+          calcAvailable && calc?.risk_score && calc?.volatility
             ? `Risk Scoring v${calc.risk_score.methodology_version} • ${calc.volatility.trading_periods_per_year}d convention`
             : undefined
         }
@@ -182,8 +231,8 @@ export function StockAnalysisPage() {
 
       {analyticsError && (
         <ErrorState
-          title="Backend analytics endpoint unavailable"
-          message="Could not reach /api/v1/stocks/{symbol}/analytics. Ensure FastAPI is running on port 8000."
+          title="Live market data unavailable"
+          message="Could not reach /api/v1/stocks/{symbol}/analytics. Ensure FastAPI is running."
           onRetry={() => void refetchAnalytics()}
         />
       )}
@@ -200,44 +249,53 @@ export function StockAnalysisPage() {
                 <Badge variant="neutral">
                   {stock.symbol}.{stock.exchange}
                 </Badge>
-                <RiskBadge
-                  level={stock.riskLevel}
-                  customLabel={calc?.risk_score?.classification ?? undefined}
-                />
+                {calcAvailable && calc?.risk_score?.classification && (
+                  <RiskBadge
+                    level={(calc.risk_score.band_key as RiskLevel) || 'moderate'}
+                    customLabel={calc.risk_score.classification}
+                  />
+                )}
               </div>
               <p className="text-xs text-[#64748B] mt-0.5">
-                {stock.sector} • {stock.country} • Stability:{' '}
-                <strong className="text-[#172033]">{stock.stabilityClass}</strong>
+                {stock.sector} • {stock.country}
               </p>
             </div>
           </div>
 
           <div className="flex items-baseline gap-3">
-            <span className="rv-tabular text-2xl font-bold text-[#172033]">
-              {formatCurrency(calc?.latest_price ?? stock.price, stock.currency)}
-            </span>
-            <Badge
-              variant={
-                (calc?.performance.total_return_percent ?? stock.changePct) >= 0
-                  ? 'positive'
-                  : 'negative'
-              }
-            >
-              {formatSignedPercent(calc?.performance.total_return_percent ?? stock.changePct)} ({dateRange.preset})
-            </Badge>
+            {calcAvailable && calc?.latest_price != null ? (
+              <>
+                <span className="rv-tabular text-2xl font-bold text-[#172033]">
+                  {formatCurrency(calc.latest_price, (calc.currency as CurrencyCode) || stock.currency)}
+                </span>
+                {calc.performance && (
+                  <Badge variant={calc.performance.total_return_percent >= 0 ? 'positive' : 'negative'}>
+                    {formatSignedPercent(calc.performance.total_return_percent)} ({dateRange.preset})
+                  </Badge>
+                )}
+              </>
+            ) : (
+              <Badge variant="warning">Live market data unavailable</Badge>
+            )}
           </div>
         </div>
       </Card>
 
       {analyticsLoading ? (
         <LoadingState variant="panel" />
+      ) : !calcAvailable ? (
+        <ErrorState
+          title="Live market data unavailable"
+          message={calc?.status_message || 'Provider returned no historical price bars for this security.'}
+          onRetry={() => void refetchAnalytics()}
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <Card className="lg:col-span-8 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E5EAF1] pb-3">
               <SectionHeader
                 title="Historical Price Performance"
-                subtitle="TradingView Lightweight Charts powered by provider OHLCV"
+                subtitle="TradingView Lightweight Charts powered by validated provider OHLCV"
               />
               <div className="flex flex-wrap items-center gap-2">
                 <Tabs
@@ -261,8 +319,8 @@ export function StockAnalysisPage() {
             />
             <div className="flex justify-center">
               <RiskScoreIndicator
-                score={Math.round(calc?.risk_score.score ?? stock.riskScore)}
-                label={calc?.risk_score.classification ?? 'Composite Score'}
+                score={Math.round(calc?.risk_score?.score ?? 0)}
+                label={calc?.risk_score?.classification ?? 'Composite Score'}
                 size="lg"
               />
             </div>
@@ -270,25 +328,25 @@ export function StockAnalysisPage() {
               <div className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3">
                 <p className="text-[#64748B]">Volatility (Ann.)</p>
                 <p className="rv-tabular mt-1 text-sm font-bold text-[#172033]">
-                  {calc ? `${calc.volatility.annualized_volatility_percent.toFixed(2)}%` : `${stock.volatilityAnnualized}%`}
+                  {calc?.volatility ? `${calc.volatility.annualized_volatility_percent.toFixed(2)}%` : '—'}
                 </p>
               </div>
               <div className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3">
                 <p className="text-[#64748B]">CAGR (Ann.)</p>
                 <p className="rv-tabular mt-1 text-sm font-bold text-[#172033]">
-                  {calc ? `${calc.performance.cagr_percent.toFixed(2)}%` : '—'}
+                  {calc?.performance ? `${calc.performance.cagr_percent.toFixed(2)}%` : '—'}
                 </p>
               </div>
               <div className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3">
                 <p className="text-[#64748B]">Sharpe Ratio</p>
                 <p className="rv-tabular mt-1 text-sm font-bold text-[#16A34A]">
-                  {calc?.sharpe.sharpe_ratio ?? stock.sharpeRatio}
+                  {calc?.sharpe?.sharpe_ratio ?? '—'}
                 </p>
               </div>
               <div className="rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3">
                 <p className="text-[#64748B]">Max Drawdown</p>
                 <p className="rv-tabular mt-1 text-sm font-bold text-[#DC2626]">
-                  {calc ? `${calc.drawdown.max_drawdown_percent.toFixed(2)}%` : `${stock.maxDrawdownPct}%`}
+                  {calc?.drawdown ? `${calc.drawdown.max_drawdown_percent.toFixed(2)}%` : '—'}
                 </p>
               </div>
             </div>
@@ -296,20 +354,37 @@ export function StockAnalysisPage() {
         </div>
       )}
 
-      <section aria-label="Financial fundamentals and liquidity">
+      <section aria-label="Liquidity and quantitative summary">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-          <MetricCard title="Market Cap" value={stock.marketCap} subtitle="Valuation" />
-          <MetricCard title="P/E Ratio" value={`${stock.peRatio}x`} subtitle="Trailing 12M" />
-          <MetricCard title="Debt / Equity" value={`${stock.debtToEquity}`} subtitle="Leverage" />
-          <MetricCard title="ROE" value={`${stock.roe}%`} deltaType="positive" subtitle="Return on Equity" />
+          <MetricCard title="Exchange" value={`${stock.exchange}`} subtitle={stock.country} />
+          <MetricCard
+            title="Prev Close"
+            value={
+              calcAvailable && calc?.previous_close != null
+                ? formatCurrency(calc.previous_close, (calc.currency as CurrencyCode) || stock.currency)
+                : 'Unavailable'
+            }
+            subtitle="Last Close"
+          />
+          <MetricCard
+            title="Best Session"
+            value={calc?.performance ? `${calc.performance.best_period_return.toFixed(2)}%` : '—'}
+            subtitle="Window Max"
+          />
+          <MetricCard
+            title="Worst Session"
+            value={calc?.performance ? `${calc.performance.worst_period_return.toFixed(2)}%` : '—'}
+            deltaType="negative"
+            subtitle="Window Min"
+          />
           <MetricCard
             title="Avg Daily Vol"
-            value={calc ? `${(calc.liquidity.average_daily_volume / 1_000_000).toFixed(2)}M` : '—'}
+            value={calc?.liquidity ? `${(calc.liquidity.average_daily_volume / 1_000_000).toFixed(2)}M` : '—'}
             subtitle="Liquidity"
           />
           <MetricCard
             title="Amihud Proxy"
-            value={calc?.liquidity.amihud_illiquidity_per_million != null ? `${calc.liquidity.amihud_illiquidity_per_million.toFixed(4)}` : '—'}
+            value={calc?.liquidity?.amihud_illiquidity_per_million != null ? `${calc.liquidity.amihud_illiquidity_per_million.toFixed(4)}` : '—'}
             subtitle="Per 1M Turnover"
           />
         </div>
@@ -318,8 +393,8 @@ export function StockAnalysisPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card className="space-y-4">
           <SectionHeader
-            title="Company Risk Summary"
-            subtitle="Operational, financial, and governance flags"
+            title="Company Risk Disclosures"
+            subtitle="Operational, financial, and governance focus areas"
             action={<ShieldAlert className="h-4 w-4 text-[#D97706]" />}
           />
           <div className="space-y-3">
@@ -340,22 +415,21 @@ export function StockAnalysisPage() {
 
         <div className="space-y-3">
           <SectionHeader
-            title="Related News & Catalysts"
-            subtitle={`Recent coverage mentioning ${stock.symbol}`}
+            title="Related Live News Coverage"
+            subtitle={`Articles retrieved independently of AI for ${stock.symbol}`}
           />
           {relatedNews.length > 0 ? (
             relatedNews.map((item) => <NewsCard key={item.id} item={item} />)
           ) : (
-            <Card>
-              <p className="text-xs text-[#64748B]">
-                No direct news matches in sample feed for {stock.symbol}.
-              </p>
-            </Card>
+            <EmptyState
+              title="No matching live articles"
+              description={`No recent news feed items matched ${stock.symbol}.`}
+            />
           )}
         </div>
       </div>
 
-      {/* Inline Phase 6 OpenAI Stock Intelligence Trigger */}
+      {/* Inline Phase 6/7 OpenAI Stock Intelligence Trigger */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionHeader
@@ -367,41 +441,35 @@ export function StockAnalysisPage() {
               type="button"
               size="sm"
               isLoading={generateQuickAi.isPending}
-              onClick={async () => {
-                const res = await generateQuickAi.mutateAsync({
-                  symbol: stock.symbol,
-                  exchange: stock.exchange,
-                  period: dateRange.preset,
-                });
-                setQuickAi((prev) => ({ ...prev, [stock.symbol]: res }));
-              }}
+              onClick={() => void handleQuickAi()}
             >
               <Sparkles className="h-3.5 w-3.5 mr-1.5" />
               {quickAi[stock.symbol] ? 'Refresh AI Brief' : 'Generate AI Stock Analysis'}
             </Button>
-            <Link
-              to={`/ai-stock?symbol=${stock.symbol}`}
-              className="rounded-[8px] border border-[#E5EAF1] bg-[#F7F9FC] px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:border-[#2563EB]"
-            >
-              Open Full Deep-Dive
-            </Link>
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/ai-stock-intelligence?symbol=${stock.symbol}`}>
+                Open Full Deep-Dive
+              </Link>
+            </Button>
           </div>
         </div>
 
         {generateQuickAi.isError && (
           <ErrorState
-            title="AI brief failed — quantitative risk analytics above remain valid"
+            title={
+              quickAiQuota
+                ? 'OpenAI API quota exhausted — quantitative metrics remain active above'
+                : 'AI brief unavailable — quantitative metrics remain active above'
+            }
             message={
-              generateQuickAi.error instanceof Error
-                ? generateQuickAi.error.message
+              quickAiErr instanceof Error
+                ? quickAiErr.message
                 : 'Unable to connect to /api/v1/ai/stock-analysis.'
             }
-            onRetry={() =>
-              generateQuickAi.mutate({
-                symbol: stock.symbol,
-                exchange: stock.exchange,
-                period: dateRange.preset,
-              })
+            onRetry={
+              quickAiErr instanceof ApiClientError && !quickAiErr.retryable
+                ? undefined
+                : () => void handleQuickAi()
             }
           />
         )}

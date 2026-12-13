@@ -9,7 +9,16 @@ import re
 import time
 from typing import Deque, Dict, Optional, Tuple, Type, TypeVar
 
-from openai import APIConnectionError, APIError, APITimeoutError, OpenAI, RateLimitError
+from openai import (
+    APIConnectionError,
+    APIError,
+    APITimeoutError,
+    AuthenticationError,
+    BadRequestError,
+    OpenAI,
+    PermissionDeniedError,
+    RateLimitError,
+)
 from pydantic import BaseModel
 
 from app.core.config import Settings
@@ -220,16 +229,42 @@ class OpenAIServiceClient:
                 _log_usage_safe(self.settings, user_id, conversation_id, meta, status_val="succeeded")
                 return parsed_obj, meta
 
+            except AuthenticationError as exc:
+                raise ExternalServiceException(
+                    "AI provider authentication failed. Verify server OPENAI_API_KEY configuration.",
+                    code="AI_PROVIDER_AUTH_FAILED",
+                    status_code=401,
+                    retryable=False,
+                ) from exc
+            except PermissionDeniedError as exc:
+                raise ExternalServiceException(
+                    "AI provider rejected permissions for the configured model or project.",
+                    code="AI_PROVIDER_FORBIDDEN",
+                    status_code=403,
+                    retryable=False,
+                ) from exc
+            except BadRequestError as exc:
+                raise ExternalServiceException(
+                    f"AI provider rejected request parameters: {exc.message}",
+                    code="AI_INVALID_REQUEST",
+                    status_code=422,
+                    retryable=False,
+                ) from exc
             except RateLimitError as exc:
                 last_err = exc
                 err_msg = str(exc).lower()
-                if "insufficient_quota" in err_msg or "credit_balance_exhausted" in err_msg:
+                if "insufficient_quota" in err_msg or "credit_balance_exhausted" in err_msg or "billing" in err_msg:
                     raise ExternalServiceException(
-                        "OpenAI API quota/billing credits exhausted on configured organization key.",
-                        code="openai_quota_exhausted",
+                        "AI analysis is temporarily unavailable because the configured OpenAI provider has exhausted its API billing quota.",
+                        code="AI_PROVIDER_QUOTA_EXHAUSTED",
+                        status_code=429,
+                        retryable=False,
                     ) from exc
                 time.sleep(1.2 * (attempt + 1))
-            except (APITimeoutError, APIConnectionError) as exc:
+            except APITimeoutError as exc:
+                last_err = exc
+                time.sleep(0.8 * (attempt + 1))
+            except APIConnectionError as exc:
                 last_err = exc
                 time.sleep(0.8 * (attempt + 1))
             except APIError as exc:
@@ -247,10 +282,37 @@ class OpenAIServiceClient:
                     status_val="failed",
                 )
                 raise ExternalServiceException(
-                    f"OpenAI service error: {exc.message}", code="openai_api_error"
+                    "AI provider returned an upstream error.",
+                    code="AI_UPSTREAM_ERROR",
+                    status_code=502,
+                    retryable=True,
                 ) from exc
 
+        if isinstance(last_err, APITimeoutError):
+            raise ExternalServiceException(
+                "AI provider request timed out before completion.",
+                code="AI_PROVIDER_TIMEOUT",
+                status_code=504,
+                retryable=True,
+            )
+        if isinstance(last_err, APIConnectionError):
+            raise ExternalServiceException(
+                "AI provider is temporarily unreachable.",
+                code="AI_PROVIDER_UNAVAILABLE",
+                status_code=503,
+                retryable=True,
+            )
+        if isinstance(last_err, RateLimitError):
+            raise ExternalServiceException(
+                "AI provider rate limit exceeded. Please retry shortly.",
+                code="AI_PROVIDER_RATE_LIMITED",
+                status_code=429,
+                retryable=True,
+            )
+
         raise ExternalServiceException(
-            f"OpenAI request failed after retries: {last_err}",
-            code="openai_unavailable",
+            "AI provider failed after retries.",
+            code="AI_PROVIDER_UNAVAILABLE",
+            status_code=503,
+            retryable=True,
         )

@@ -11,12 +11,16 @@ import {
   MetricCard,
   PageHeader,
   RiskBadge,
+  SectionHeader,
   Tabs,
 } from '@/components/common';
+import { WorldRiskMap, type RegionPin } from '@/components/charts';
 import { useGlobalEventsFeed } from '@/hooks/useRiskVisionApi';
+import type { RiskLevel } from '@/types';
 
 export function PoliticalRiskPage() {
   const [countryTab, setCountryTab] = React.useState('all');
+  const [selectedPin, setSelectedPin] = React.useState<RegionPin | null>(null);
   const { data, isLoading, isError, refetch } = useGlobalEventsFeed(undefined, countryTab);
 
   const politicalEvents = React.useMemo(
@@ -27,20 +31,58 @@ export function PoliticalRiskPage() {
     [data?.items]
   );
 
+  const mapPins: RegionPin[] = React.useMemo(
+    () =>
+      politicalEvents
+        .filter((e) => e.latitude != null && e.longitude != null)
+        .map((e, idx) => ({
+          id: `pol-${idx}-${e.title.slice(0, 12)}`,
+          name: e.title,
+          country: e.country,
+          region: e.region,
+          location: e.location,
+          latitude: Number(e.latitude),
+          longitude: Number(e.longitude),
+          category: 'political',
+          level: e.severity as RiskLevel,
+          summary: e.summary,
+          sourceName: e.source_name,
+          sourceUrl: e.source_url,
+          timestamp: e.event_timestamp,
+          verificationStatus: e.detailed_verification_status,
+          evidenceNote: e.evidence_note,
+        })),
+    [politicalEvents]
+  );
+
+  const uniqueCountries = new Set(politicalEvents.map((e) => e.country)).size;
+  const elevatedCount = politicalEvents.filter((e) =>
+    ['elevated', 'high', 'critical'].includes(e.severity)
+  ).length;
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Political Risk"
-        description="Government policy changes, regulatory reviews, fiscal updates, and evidence-backed sector exposure."
-        badge={<Badge variant={data ? 'positive' : 'warning'}>Backend Event Feed Connected</Badge>}
+        title="Political & Regulatory Risk"
+        description="Elections, policy changes, fiscal/tax decisions, and regulatory developments mapped geographically from verified news feeds."
+        badge={
+          <Badge variant={politicalEvents.length > 0 ? 'positive' : 'warning'}>
+            {politicalEvents.length > 0 ? `${politicalEvents.length} Political Events` : 'Live Event Feed'}
+          </Badge>
+        }
       />
 
       <DataFreshnessBanner freshness={data?.freshness as Record<string, unknown>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <MetricCard title="India Policy Stability" value="34 / 100" deltaType="positive" subtitle="Moderate-Low Uncertainty" />
-        <MetricCard title="US Trade/Tariff Risk" value="52 / 100" deltaType="negative" subtitle="Elevated Review Cycle" />
-        <MetricCard title="EU Regulatory Pace" value="44 / 100" subtitle="CBAM & Compliance" />
+        <MetricCard title="Tracked Political Events" value={`${politicalEvents.length}`} subtitle="From live provider feeds" />
+        <MetricCard title="Countries / Regions" value={`${uniqueCountries}`} subtitle="With geo-tagged developments" />
+        <MetricCard
+          title="Elevated / High Alerts"
+          value={`${elevatedCount}`}
+          deltaType={elevatedCount > 0 ? 'negative' : 'neutral'}
+          subtitle="Verified severity >= Elevated"
+        />
       </div>
 
       <FilterBar>
@@ -51,21 +93,74 @@ export function PoliticalRiskPage() {
             { id: 'all', label: 'All Countries' },
             { id: 'India', label: 'India' },
             { id: 'United States', label: 'United States' },
+            { id: 'Europe', label: 'Europe' },
           ]}
         />
       </FilterBar>
 
       {isError && (
-        <ErrorState
-          title="Unable to load political risk events"
-          onRetry={() => void refetch()}
-        />
+        <ErrorState title="Unable to load political risk events" onRetry={() => void refetch()} />
       )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <Card className="lg:col-span-8 space-y-3">
+          <SectionHeader
+            title="Interactive Political Risk Map"
+            subtitle="Click a marker to inspect country, region, evidence, source, and timestamp"
+          />
+          <WorldRiskMap
+            events={mapPins}
+            selectedRegionId={selectedPin?.id}
+            onSelectRegion={setSelectedPin}
+            defaultCategory="political"
+          />
+        </Card>
+
+        <Card className="lg:col-span-4 space-y-3">
+          <SectionHeader
+            title="Selected Region / Event Detail"
+            subtitle={selectedPin ? `${selectedPin.country} • ${selectedPin.location || selectedPin.region}` : 'Click a map marker'}
+          />
+          {selectedPin ? (
+            <div className="space-y-2.5 rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <Badge variant="primary">Political Risk</Badge>
+                <RiskBadge level={selectedPin.level} />
+              </div>
+              <p className="font-semibold text-[#172033]">{selectedPin.name}</p>
+              <div className="space-y-1 text-[11px] text-[#475569]">
+                <p><strong>Country:</strong> {selectedPin.country}</p>
+                <p><strong>Region:</strong> {selectedPin.location || selectedPin.region}</p>
+                <p><strong>Coordinates:</strong> {selectedPin.latitude.toFixed(2)}°, {selectedPin.longitude.toFixed(2)}°</p>
+                <p><strong>Status:</strong> {selectedPin.verificationStatus.replace('_', ' ')}</p>
+                <p><strong>Source:</strong> {selectedPin.sourceName}</p>
+                <p><strong>Last Updated:</strong> {new Date(selectedPin.timestamp).toLocaleString()}</p>
+              </div>
+              <p className="text-[11px] text-[#64748B]">{selectedPin.summary}</p>
+              {selectedPin.sourceUrl && (
+                <a
+                  href={selectedPin.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:underline"
+                >
+                  Open Source Article <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          ) : (
+            <EmptyState
+              title="No marker selected"
+              description="Click any country or event marker on the map to inspect political risk details."
+            />
+          )}
+        </Card>
+      </div>
 
       {isLoading ? (
         <LoadingState variant="cards" rows={2} />
       ) : politicalEvents.length === 0 ? (
-        <EmptyState title="No political events for this country filter" />
+        <EmptyState title="No political events matched the active filter" />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {politicalEvents.map((evt) => (
@@ -89,16 +184,8 @@ export function PoliticalRiskPage() {
                 )}
               </div>
               <div className="space-y-2 border-t border-[#E5EAF1] pt-3">
-                <div className="flex flex-wrap gap-1.5">
-                  {evt.affected_sectors.map((sec) => (
-                    <Badge key={sec} variant="neutral">{sec}</Badge>
-                  ))}
-                  {evt.related_companies.map((comp) => (
-                    <Badge key={comp} variant="primary">{comp}</Badge>
-                  ))}
-                </div>
                 <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
-                  <span>{evt.source_name}</span>
+                  <span>{evt.source_name} • {new Date(evt.event_timestamp).toLocaleDateString()}</span>
                   {evt.source_url && (
                     <a
                       href={evt.source_url}

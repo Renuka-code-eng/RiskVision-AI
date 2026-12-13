@@ -15,8 +15,11 @@ class Settings(BaseSettings):
     APP_PHASE: str = "Phase 2 - Database, Supabase & FastAPI Backend"
     APP_ENV: str = "development"
     ENVIRONMENT: str = "development"
+    PORT: int = 8000
     DEBUG: bool = True
     API_V1_PREFIX: str = "/api/v1"
+    ENABLE_MOCK_DATA: bool = False
+    FRONTEND_URL: str = "http://localhost:5173"
 
     BACKEND_CORS_ORIGINS: List[str] = [
         "http://localhost:5173",
@@ -32,18 +35,21 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     DATABASE_URL: str = ""
 
-    # OpenAI (Phase 6)
+    # OpenAI (Phase 6 & 7)
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
 
-    # External Data Providers (Phases 3 & 5)
-    MARKET_DATA_PROVIDER: str = "unconfigured"
+    # External Data Providers (Real-data first; mock disabled unless ENABLE_MOCK_DATA=true)
+    MARKET_DATA_PROVIDER: str = "yahoo"
     MARKET_DATA_API_KEY: str = ""
-    NEWS_DATA_PROVIDER: str = "unconfigured"
+    ALPHA_VANTAGE_API_KEY: str = ""
+    TWELVE_DATA_API_KEY: str = ""
+    FMP_API_KEY: str = ""
+    NEWS_DATA_PROVIDER: str = "rss"
     NEWS_API_KEY: str = ""
-    CLIMATE_DATA_PROVIDER: str = "unconfigured"
+    CLIMATE_DATA_PROVIDER: str = "nasa_eonet"
     CLIMATE_DATA_API_KEY: str = ""
-    ECONOMIC_DATA_PROVIDER: str = "unconfigured"
+    ECONOMIC_DATA_PROVIDER: str = "worldbank"
     ECONOMIC_DATA_API_KEY: str = ""
 
     model_config = SettingsConfigDict(
@@ -67,6 +73,19 @@ class Settings(BaseSettings):
     def active_environment(self) -> str:
         """Return normalized environment name."""
         return self.APP_ENV or self.ENVIRONMENT
+
+    @property
+    def effective_cors_origins(self) -> List[str]:
+        """Combine BACKEND_CORS_ORIGINS with FRONTEND_URL cleanly without duplicates."""
+        origins = list(self.BACKEND_CORS_ORIGINS)
+        if self.FRONTEND_URL and self.FRONTEND_URL.rstrip("/") not in {o.rstrip("/") for o in origins}:
+            origins.append(self.FRONTEND_URL.rstrip("/"))
+        return origins
+
+    @property
+    def is_mock_enabled(self) -> bool:
+        """Return True ONLY when mock mode is explicitly opted into outside production."""
+        return bool(self.ENABLE_MOCK_DATA) and self.active_environment.lower() != "production"
 
 
 @lru_cache

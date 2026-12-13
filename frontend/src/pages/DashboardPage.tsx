@@ -1,12 +1,6 @@
 import * as React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  Activity,
-  ArrowUpRight,
-  BrainCircuit,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import { Activity, ArrowUpRight, RefreshCw } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -21,177 +15,69 @@ import {
   Button,
   Card,
   ConfirmationDialog,
+  DataFreshnessBanner,
   DataTable,
   DateRangePicker,
+  EmptyState,
+  ErrorState,
+  LoadingState,
   MetricCard,
-  Modal,
   PageHeader,
-  ProgressBar,
   RiskBadge,
   RiskScoreIndicator,
   SectionHeader,
   Tabs,
-  Tooltip,
   type DataTableColumn,
 } from '@/components/common';
 import { AiInsightCard } from '@/components/ai';
 import { useAppContext } from '@/contexts/AppContext';
-import { isSupabaseConfigured, SUPABASE_PROJECT_ID } from '@/api/supabase';
-import { useBackendHealth } from '@/services/healthService';
-import { SAMPLE_STOCKS, SECTOR_PERFORMANCE_DATA } from '@/data/mockMarketData';
+import {
+  useCountryRiskFeed,
+  useDashboardMarketSummary,
+  useGlobalEventsFeed,
+  type MarketQuoteItem,
+} from '@/hooks/useRiskVisionApi';
 import { formatCurrency, formatSignedPercent } from '@/utils/format';
-import type { DateRangeValue, RiskLevel, StockProfile } from '@/types';
-
-const MARKET_SUMMARY_CARDS = [
-  {
-    title: 'NIFTY 50',
-    value: '24,682.40',
-    delta: '+0.84%',
-    deltaType: 'positive' as const,
-    subtitle: 'NSE India',
-    sparkline: [24120, 24280, 24210, 24410, 24530, 24610, 24682],
-  },
-  {
-    title: 'SENSEX',
-    value: '81,420.15',
-    delta: '+0.76%',
-    deltaType: 'positive' as const,
-    subtitle: 'BSE India',
-    sparkline: [80100, 80450, 80320, 80800, 81040, 81210, 81420],
-  },
-  {
-    title: 'S&P 500',
-    value: '6,042.80',
-    delta: '+0.42%',
-    deltaType: 'positive' as const,
-    subtitle: 'US Large Cap',
-    sparkline: [5960, 5985, 5970, 6005, 6018, 6030, 6042],
-  },
-  {
-    title: 'NASDAQ',
-    value: '19,410.55',
-    delta: '-0.18%',
-    deltaType: 'negative' as const,
-    subtitle: 'US Tech',
-    sparkline: [19510, 19480, 19495, 19440, 19460, 19425, 19410],
-  },
-  {
-    title: 'USD / INR',
-    value: '84.42',
-    delta: '+0.09%',
-    deltaType: 'neutral' as const,
-    subtitle: 'FX Spot',
-    sparkline: [84.28, 84.31, 84.35, 84.33, 84.39, 84.4, 84.42],
-  },
-  {
-    title: 'INDIA VIX',
-    value: '14.28',
-    delta: '-3.12%',
-    deltaType: 'positive' as const,
-    subtitle: 'Volatility',
-    sparkline: [15.4, 15.1, 14.9, 14.8, 14.6, 14.4, 14.28],
-  },
-];
-
-const PERFORMANCE_SERIES: Record<
-  DateRangeValue['preset'],
-  { label: string; nifty: number; sp500: number }[]
-> = {
-  '1D': [
-    { label: '09:30', nifty: 24510, sp500: 6012 },
-    { label: '11:00', nifty: 24560, sp500: 6018 },
-    { label: '12:30', nifty: 24540, sp500: 6025 },
-    { label: '14:00', nifty: 24615, sp500: 6031 },
-    { label: '15:30', nifty: 24682, sp500: 6042 },
-  ],
-  '1W': [
-    { label: 'Mon', nifty: 24210, sp500: 5970 },
-    { label: 'Tue', nifty: 24340, sp500: 5988 },
-    { label: 'Wed', nifty: 24290, sp500: 5995 },
-    { label: 'Thu', nifty: 24520, sp500: 6024 },
-    { label: 'Fri', nifty: 24682, sp500: 6042 },
-  ],
-  '1M': [
-    { label: 'W1', nifty: 23840, sp500: 5890 },
-    { label: 'W2', nifty: 24060, sp500: 5940 },
-    { label: 'W3', nifty: 24310, sp500: 5985 },
-    { label: 'W4', nifty: 24682, sp500: 6042 },
-  ],
-  '3M': [
-    { label: 'Sep', nifty: 23410, sp500: 5760 },
-    { label: 'Oct', nifty: 23920, sp500: 5890 },
-    { label: 'Nov', nifty: 24280, sp500: 5975 },
-    { label: 'Dec', nifty: 24682, sp500: 6042 },
-  ],
-  '6M': [
-    { label: 'Jul', nifty: 22950, sp500: 5580 },
-    { label: 'Aug', nifty: 23240, sp500: 5640 },
-    { label: 'Sep', nifty: 23410, sp500: 5760 },
-    { label: 'Oct', nifty: 23920, sp500: 5890 },
-    { label: 'Nov', nifty: 24280, sp500: 5975 },
-    { label: 'Dec', nifty: 24682, sp500: 6042 },
-  ],
-  '1Y': [
-    { label: 'Q1', nifty: 21850, sp500: 5120 },
-    { label: 'Q2', nifty: 22910, sp500: 5460 },
-    { label: 'Q3', nifty: 23680, sp500: 5790 },
-    { label: 'Q4', nifty: 24682, sp500: 6042 },
-  ],
-  '5Y': [
-    { label: '2022', nifty: 17850, sp500: 3840 },
-    { label: '2023', nifty: 20420, sp500: 4680 },
-    { label: '2024', nifty: 23100, sp500: 5590 },
-    { label: '2025', nifty: 24010, sp500: 5840 },
-    { label: '2026', nifty: 24682, sp500: 6042 },
-  ],
-  CUSTOM: [
-    { label: 'Start', nifty: 24100, sp500: 5920 },
-    { label: 'End', nifty: 24682, sp500: 6042 },
-  ],
-};
-
-const RISK_EVENTS = [
-  {
-    title: 'Central Bank Rate Guidance Review',
-    category: 'Political / Macro',
-    impact: 'Banking & Rate-Sensitive Equities',
-    level: 'elevated' as RiskLevel,
-    path: '/risk/political',
-  },
-  {
-    title: 'Red Sea Maritime Freight Disruption',
-    category: 'Geopolitical',
-    impact: 'Logistics, Energy & Export Margins',
-    level: 'high' as RiskLevel,
-    path: '/risk/geopolitical',
-  },
-  {
-    title: 'Coastal Cyclone & Heat-Stress Pricing',
-    category: 'Climate Risk',
-    impact: 'Infrastructure, Agri & Insurance',
-    level: 'moderate' as RiskLevel,
-    path: '/risk/climate',
-  },
-];
+import type { CurrencyCode, DateRangeValue } from '@/types';
 
 export function DashboardPage() {
   const { market, currency, addToast } = useAppContext();
-  const { data: health, isLoading: healthLoading, refetch } = useBackendHealth();
   const navigate = useNavigate();
 
   const [dateRange, setDateRange] = React.useState<DateRangeValue>({ preset: '6M' });
   const [chartTab, setChartTab] = React.useState('nifty');
   const [moverTab, setMoverTab] = React.useState('all');
-  const [statusModalOpen, setStatusModalOpen] = React.useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
 
-  const filteredMovers = React.useMemo(() => {
-    if (moverTab === 'gainers') return SAMPLE_STOCKS.filter((s) => s.changePct >= 0);
-    if (moverTab === 'losers') return SAMPLE_STOCKS.filter((s) => s.changePct < 0);
-    return SAMPLE_STOCKS;
-  }, [moverTab]);
+  const {
+    data: summary,
+    isLoading: summaryLoading,
+    isError: summaryError,
+    isFetching: summaryFetching,
+    refetch: refetchSummary,
+  } = useDashboardMarketSummary(dateRange.preset);
+  const { data: eventsResp, refetch: refetchEvents } = useGlobalEventsFeed();
+  const { data: countryRiskResp } = useCountryRiskFeed();
 
-  const moverColumns: DataTableColumn<StockProfile>[] = [
+  const benchmarks = summary?.benchmarks ?? [];
+  const movers = summary?.movers ?? [];
+  const chartData = summary?.benchmark_series ?? [];
+  const liveEvents = (eventsResp?.items ?? []).slice(0, 4);
+  const countryRows = countryRiskResp?.items ?? [];
+
+  const avgCountryRisk = React.useMemo(() => {
+    if (countryRows.length === 0) return null;
+    const sum = countryRows.reduce((acc, r) => acc + r.composite_risk_score, 0);
+    return Math.round(sum / countryRows.length);
+  }, [countryRows]);
+
+  const filteredMovers = React.useMemo(() => {
+    if (moverTab === 'gainers') return movers.filter((m) => (m.change_percent ?? 0) >= 0 && m.available);
+    if (moverTab === 'losers') return movers.filter((m) => (m.change_percent ?? 0) < 0 && m.available);
+    return movers;
+  }, [movers, moverTab]);
+
+  const moverColumns: DataTableColumn<MarketQuoteItem>[] = [
     {
       key: 'symbol',
       header: 'Security',
@@ -202,7 +88,9 @@ export function DashboardPage() {
           <p className="font-semibold text-[#172033]">
             {row.symbol}.{row.exchange}
           </p>
-          <p className="text-[11px] text-[#64748B] truncate max-w-[140px]">{row.name}</p>
+          <p className="text-[11px] text-[#64748B] truncate max-w-[150px]">
+            {row.name || row.display_name}
+          </p>
         </div>
       ),
     },
@@ -211,104 +99,140 @@ export function DashboardPage() {
       header: 'Price',
       align: 'right',
       sortable: true,
-      sortValue: (r) => r.price,
+      sortValue: (r) => r.price ?? 0,
       render: (row) => (
         <span className="rv-tabular font-medium">
-          {formatCurrency(row.price, row.currency)}
+          {row.available && row.price != null
+            ? formatCurrency(row.price, (row.currency as CurrencyCode) || 'INR')
+            : 'Unavailable'}
         </span>
       ),
     },
     {
       key: 'change',
-      header: '24h',
+      header: 'Change',
       align: 'right',
       sortable: true,
-      sortValue: (r) => r.changePct,
-      render: (row) => (
-        <Badge variant={row.changePct >= 0 ? 'positive' : 'negative'}>
-          {formatSignedPercent(row.changePct)}
-        </Badge>
-      ),
+      sortValue: (r) => r.change_percent ?? 0,
+      render: (row) =>
+        row.available && row.change_percent != null ? (
+          <Badge variant={row.change_percent >= 0 ? 'positive' : 'negative'}>
+            {formatSignedPercent(row.change_percent)}
+          </Badge>
+        ) : (
+          <Badge variant="neutral">N/A</Badge>
+        ),
     },
     {
-      key: 'risk',
-      header: 'Risk',
+      key: 'status',
+      header: 'Session',
       align: 'right',
-      sortable: true,
-      sortValue: (r) => r.riskScore,
-      render: (row) => <RiskBadge level={row.riskLevel} />,
+      render: (row) => (
+        <span className="text-[11px] text-[#64748B]">{row.market_status || '—'}</span>
+      ),
     },
   ];
 
-  const chartData = PERFORMANCE_SERIES[dateRange.preset];
+  const handleRefresh = async () => {
+    await Promise.all([refetchSummary(), refetchEvents()]);
+    addToast({
+      title: 'Market feeds refreshed',
+      description: 'Requested latest quotes and global risk events from backend providers.',
+      variant: 'success',
+    });
+  };
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Financial Intelligence Dashboard"
-        description="Unified overview of global benchmark markets, composite risk posture, sector dispersion, and multi-dimensional risk signals."
+        description="Unified overview of Indian & international market benchmarks, historical index performance, equity movers, and live event intelligence."
         badge={
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="warning">Sample Market Preview</Badge>
-            <Tooltip content="FastAPI backend & Supabase health status">
-              <span>
-                <Badge variant={health ? 'positive' : healthLoading ? 'neutral' : 'warning'}>
-                  <ShieldCheck className="h-3 w-3" />
-                  {health
-                    ? `API ${health.status}`
-                    : healthLoading
-                      ? 'Checking API...'
-                      : 'UI Standalone'}
-                </Badge>
-              </span>
-            </Tooltip>
-          </div>
+          <Badge variant={summary?.benchmarks?.some((b) => b.available) ? 'cyan' : 'warning'}>
+            {summary?.benchmarks?.some((b) => b.available)
+              ? 'Provider Data (Delayed / Exchange Feed)'
+              : 'Live Market Data Unavailable'}
+          </Badge>
         }
-        meta={`Market Scope: ${market} • Display Currency: ${currency} • Live market feeds activate in Phase 3 backend ingestion`}
+        meta={`Market Scope: ${market} • Display Currency: ${currency}`}
         actions={
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-              onClick={() => {
-                void refetch();
-                addToast({
-                  title: 'Dashboard refreshed',
-                  description: 'Re-checked backend health and benchmark indicators.',
-                  variant: 'success',
-                });
-              }}
-            >
-              Refresh
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<BrainCircuit className="h-3.5 w-3.5" />}
-              onClick={() => setStatusModalOpen(true)}
-            >
-              System Status
-            </Button>
-          </>
+          <Button
+            variant="outline"
+            size="sm"
+            isLoading={summaryFetching}
+            leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={() => void handleRefresh()}
+          >
+            Refresh
+          </Button>
         }
       />
 
-      {/* Row 1: 6 Market Summary Cards */}
+      <DataFreshnessBanner freshness={summary?.freshness} />
+
+      {summaryError && (
+        <ErrorState
+          title="Live market data unavailable"
+          message="Could not reach /api/v1/market/dashboard-summary. Ensure the FastAPI backend is running."
+          onRetry={() => void refetchSummary()}
+        />
+      )}
+
+      {/* Row 1: 6 Benchmark Market Summary Cards */}
       <section aria-label="Market summary benchmarks">
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
-          {MARKET_SUMMARY_CARDS.map((item) => (
-            <MetricCard
-              key={item.title}
-              title={item.title}
-              value={item.value}
-              delta={item.delta}
-              deltaType={item.deltaType}
-              subtitle={item.subtitle}
-              sparkline={item.sparkline}
-            />
-          ))}
-        </div>
+        {summaryLoading ? (
+          <LoadingState variant="cards" rows={3} />
+        ) : (
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
+            {(benchmarks.length > 0
+              ? benchmarks
+              : [
+                  { symbol: 'NIFTY50', display_name: 'NIFTY 50', exchange: 'NSE', available: false },
+                  { symbol: 'SENSEX', display_name: 'SENSEX', exchange: 'BSE', available: false },
+                  { symbol: 'BANKNIFTY', display_name: 'BANK NIFTY', exchange: 'NSE', available: false },
+                  { symbol: 'SP500', display_name: 'S&P 500', exchange: 'SNP', available: false },
+                  { symbol: 'NASDAQ', display_name: 'NASDAQ', exchange: 'NASDAQ', available: false },
+                  { symbol: 'VIX', display_name: 'VIX', exchange: 'CBOE', available: false },
+                ] as MarketQuoteItem[]
+            ).map((item) => {
+              const isOk = Boolean(item.available && item.price != null);
+              const absStr =
+                isOk && item.change != null
+                  ? `${item.change >= 0 ? '+' : ''}${item.change.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  : '';
+              const pctStr =
+                isOk && item.change_percent != null ? formatSignedPercent(item.change_percent) : undefined;
+              return (
+                <MetricCard
+                  key={item.symbol}
+                  title={item.display_name || item.symbol}
+                  value={
+                    isOk
+                      ? item.price!.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })
+                      : 'Live market data unavailable'
+                  }
+                  delta={isOk && pctStr ? `${absStr} (${pctStr})` : undefined}
+                  deltaType={
+                    !isOk || item.change_percent == null
+                      ? 'neutral'
+                      : item.change_percent >= 0
+                        ? 'positive'
+                        : 'negative'
+                  }
+                  subtitle={
+                    isOk
+                      ? `Prev: ${item.previous_close?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—'} • ${item.market_status} • ${item.classification === 'real-time' ? 'Real-Time' : 'Delayed'} • ${item.source} (${new Date(item.timestamp).toLocaleDateString()})`
+                      : `${item.exchange} • Provider unavailable`
+                  }
+                  sparkline={isOk ? item.sparkline : undefined}
+                />
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Row 2: Global Market Performance Chart */}
@@ -316,7 +240,7 @@ export function DashboardPage() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-[#E5EAF1]">
           <SectionHeader
             title="Global Market Performance"
-            subtitle="Benchmark trajectory across selected horizon"
+            subtitle={`Genuine provider series across ${dateRange.preset} window`}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Tabs
@@ -332,217 +256,172 @@ export function DashboardPage() {
         </div>
 
         <div className="mt-4 h-[280px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="rvChartFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#2563EB" stopOpacity={0.22} />
-                  <stop offset="95%" stopColor="#2563EB" stopOpacity={0.01} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5EAF1" vertical={false} />
-              <XAxis dataKey="label" tick={{ fill: '#64748B', fontSize: 12 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: '#64748B', fontSize: 12 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} width={58} />
-              <RechartsTooltip
-                contentStyle={{
-                  backgroundColor: '#FFFFFF',
-                  borderColor: '#E5EAF1',
-                  borderRadius: '10px',
-                  fontSize: '12px',
-                  boxShadow: '0 6px 16px rgba(23, 32, 51, 0.08)',
-                }}
+          {chartData.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="rvChartFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#2563EB" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#2563EB" stopOpacity={0.01} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E5EAF1" vertical={false} />
+                <XAxis dataKey="label" tick={{ fill: '#64748B', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fill: '#64748B', fontSize: 12 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} width={64} />
+                <RechartsTooltip
+                  contentStyle={{
+                    backgroundColor: '#FFFFFF',
+                    borderColor: '#E5EAF1',
+                    borderRadius: '10px',
+                    fontSize: '12px',
+                    boxShadow: '0 6px 16px rgba(23, 32, 51, 0.08)',
+                  }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey={chartTab === 'nifty' ? 'nifty' : 'sp500'}
+                  name={chartTab === 'nifty' ? 'NIFTY 50' : 'S&P 500'}
+                  stroke="#2563EB"
+                  strokeWidth={2.2}
+                  fill="url(#rvChartFill)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="flex h-full items-center justify-center">
+              <EmptyState
+                title="Live market data unavailable"
+                description="Historical benchmark bars could not be loaded for the selected timeframe."
               />
-              <Area
-                type="monotone"
-                dataKey={chartTab === 'nifty' ? 'nifty' : 'sp500'}
-                name={chartTab === 'nifty' ? 'NIFTY 50' : 'S&P 500'}
-                stroke="#2563EB"
-                strokeWidth={2.2}
-                fill="url(#rvChartFill)"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+            </div>
+          )}
         </div>
       </Card>
 
-      {/* Row 3: Overall Market Risk + Sector Performance + Top Gainers & Losers */}
+      {/* Row 3: Event-Derived Risk Index + Tracked Index Movers */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <Card className="lg:col-span-3 flex flex-col justify-between gap-4">
+        <Card className="lg:col-span-4 flex flex-col justify-between gap-4">
           <SectionHeader
-            title="Overall Market Risk"
-            subtitle="Composite index posture"
+            title="Event-Derived Global Risk Posture"
+            subtitle="Computed from live geopolitical, political & climate feeds"
             action={<Activity className="h-4 w-4 text-[#0891B2]" />}
           />
-          <div className="flex justify-center py-2">
-            <RiskScoreIndicator score={42} label="Composite Score" size="lg" />
-          </div>
+          {avgCountryRisk != null ? (
+            <div className="flex justify-center py-2">
+              <RiskScoreIndicator score={avgCountryRisk} label="Active Country Avg" size="lg" />
+            </div>
+          ) : (
+            <EmptyState
+              title="No event-derived score"
+              description="Waiting for verified country event feed."
+            />
+          )}
           <div className="space-y-2 border-t border-[#E5EAF1] pt-3 text-xs">
             <div className="flex justify-between">
-              <span className="text-[#64748B]">Volatility Regime</span>
-              <span className="font-semibold text-[#16A34A]">Contained</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#64748B]">Macro Uncertainty</span>
-              <span className="font-semibold text-[#D97706]">Moderate</span>
+              <span className="text-[#64748B]">Countries With Active Events</span>
+              <span className="font-semibold text-[#172033]">{countryRows.length}</span>
             </div>
             <Link
-              to="/risk/market"
+              to="/risk/geopolitical"
               className="mt-1 inline-flex items-center gap-1 font-semibold text-[#2563EB] hover:underline"
             >
-              Inspect Market Risk <ArrowUpRight className="h-3.5 w-3.5" />
+              Open Interactive Risk Map <ArrowUpRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </Card>
 
-        <Card className="lg:col-span-4 space-y-4">
-          <SectionHeader
-            title="Sector Performance"
-            subtitle="Relative return & risk posture"
-            action={
-              <Button variant="ghost" size="sm" onClick={() => setResetConfirmOpen(true)}>
-                Reset View
-              </Button>
-            }
-          />
-          <div className="space-y-3 pt-1">
-            {SECTOR_PERFORMANCE_DATA.slice(0, 5).map((s) => (
-              <ProgressBar
-                key={s.sector}
-                label={s.sector}
-                value={Math.max(15, 100 - s.riskScore)}
-                valueLabel={formatSignedPercent(s.returnPct)}
-                tone={
-                  s.returnPct >= 1.5
-                    ? 'positive'
-                    : s.returnPct >= 0
-                      ? 'primary'
-                      : 'negative'
-                }
-              />
-            ))}
-          </div>
-        </Card>
-
-        <Card className="lg:col-span-5 space-y-3">
+        <Card className="lg:col-span-8 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <SectionHeader
-              title="Top Gainers & Losers"
-              subtitle="Click any security to open Stock Analysis"
+              title="Tracked Equity Quotes"
+              subtitle="Click any security to inspect live OHLCV & quantitative risk"
             />
             <Tabs
               activeId={moverTab}
               onChange={setMoverTab}
               items={[
                 { id: 'all', label: 'All' },
-                { id: 'gainers', label: 'Gainers' },
-                { id: 'losers', label: 'Losers' },
+                { id: 'gainers', label: 'Positive' },
+                { id: 'losers', label: 'Negative' },
               ]}
             />
           </div>
-          <DataTable
-            columns={moverColumns}
-            data={filteredMovers}
-            rowKey={(row) => row.symbol}
-            pageSize={4}
-            onRowClick={(row) => navigate(`/stocks?symbol=${row.symbol}`)}
-          />
+          {filteredMovers.length > 0 ? (
+            <DataTable
+              columns={moverColumns}
+              data={filteredMovers}
+              rowKey={(row) => row.symbol}
+              pageSize={6}
+              onRowClick={(row) => navigate(`/stocks?symbol=${row.symbol}&exchange=${row.exchange}`)}
+            />
+          ) : (
+            <EmptyState
+              title="Live market data unavailable"
+              description="No verified equity quotes returned for this filter."
+            />
+          )}
         </Card>
       </div>
 
-      {/* Row 4: Recent Risk Events & Watchlist Preview */}
+      {/* Row 4: Recent Risk Events & Quick Navigation */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card className="space-y-4">
           <SectionHeader
-            title="Recent Risk Events"
-            subtitle="Multi-dimensional event feed"
+            title="Recent Verified Risk Events"
+            subtitle="Live news & hazard feed (NASA EONET, USGS, BBC RSS)"
             action={
               <Link to="/news" className="text-xs font-semibold text-[#2563EB] hover:underline">
                 View all events
               </Link>
             }
           />
-          <div className="space-y-3">
-            {RISK_EVENTS.map((evt) => (
-              <Link
-                key={evt.title}
-                to={evt.path}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3.5 hover:border-[#CBD5E1] transition-colors"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-semibold text-[#172033]">{evt.title}</p>
-                  <p className="text-[11px] text-[#64748B]">
-                    {evt.category} • Impact: {evt.impact}
-                  </p>
-                </div>
-                <RiskBadge level={evt.level} />
-              </Link>
-            ))}
-          </div>
+          {liveEvents.length > 0 ? (
+            <div className="space-y-3">
+              {liveEvents.map((evt) => (
+                <Link
+                  key={`${evt.title}-${evt.event_timestamp}`}
+                  to={
+                    evt.event_type === 'climate'
+                      ? '/risk/climate'
+                      : evt.event_type === 'political'
+                        ? '/risk/political'
+                        : '/risk/geopolitical'
+                  }
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-[10px] border border-[#E5EAF1] bg-[#F7F9FC] p-3.5 hover:border-[#CBD5E1] transition-colors"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-semibold text-[#172033] truncate">{evt.title}</p>
+                    <p className="text-[11px] text-[#64748B]">
+                      {evt.country} • {evt.source_name} • {new Date(evt.event_timestamp).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <RiskBadge level={evt.severity} />
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <EmptyState title="No recent events loaded" description="External news/hazard providers returned no active records." />
+          )}
         </Card>
 
-        <Card className="space-y-4">
-          <SectionHeader
-            title="Watchlist Preview"
-            subtitle="Quick jump to monitored equities"
-            action={
-              <Link
-                to="/watchlist"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline"
-              >
-                Open Watchlist <ArrowUpRight className="h-3.5 w-3.5" />
-              </Link>
-            }
-          />
-          <DataTable
-            columns={moverColumns.slice(0, 3)}
-            data={SAMPLE_STOCKS.slice(0, 4)}
-            rowKey={(row) => `wl-${row.symbol}`}
-            onRowClick={(row) => navigate(`/stocks?symbol=${row.symbol}`)}
-          />
-        </Card>
+        <AiInsightCard
+          variant="hero"
+          badgeLabel="OpenAI Synthesis Layer"
+          title="AI Intelligence Workspace"
+          subtitle="Evidence-grounded stock & cross-domain research"
+          summary="RiskVision AI separates deterministic quantitative calculations and live provider feeds from OpenAI narrative generation. When OpenAI billing quota is available, inspect full stock intelligence or cross-domain briefings directly from the navigation bar."
+          facts={
+            benchmarks
+              .filter((b) => b.available && b.price != null)
+              .slice(0, 4)
+              .map(
+                (b) =>
+                  `${b.display_name}: ${b.price?.toLocaleString('en-US', { minimumFractionDigits: 2 })} (${formatSignedPercent(b.change_percent ?? 0)})`
+              )
+          }
+          uncertaintyNote="Market benchmarks and quotes reflect backend provider feeds (delayed or exchange-session depending on source) and never fabricated values."
+        />
       </div>
-
-      {/* Row 5: AI Market Intelligence Summary */}
-      <AiInsightCard
-        variant="hero"
-        title="AI Market Intelligence Brief"
-        subtitle="Cross-asset synthesis of market volatility, macro policy, and geopolitical risk"
-        summary="Global equities show constructive breadth led by Information Technology and large-cap Banking, while India VIX (14.28) signals contained near-term implied volatility. Key tail risks remain concentrated in Red Sea maritime freight inflation and semiconductor export licensing."
-        facts={[
-          'NIFTY 50 (+0.84%) & S&P 500 (+0.42%) trending above 20-day baseline',
-          'India VIX declined -3.12% to 14.28 (low-to-moderate volatility regime)',
-          'Maritime freight rates rose +14%, elevating Energy & Auto supply sensitivity',
-          'Composite Market Risk Score sits at 42/100 (Moderate)',
-        ]}
-        uncertaintyNote="Preview synthesis displayed for Phase 3 UI layout. Live OpenAI RAG generation with verified citations activates in Phase 6."
-      />
-
-      <Modal
-        open={statusModalOpen}
-        onOpenChange={setStatusModalOpen}
-        title="RiskVision AI — Platform Readiness"
-        description="Current connection status across frontend, FastAPI backend, and Supabase."
-        footer={
-          <Button size="sm" onClick={() => setStatusModalOpen(false)}>
-            Close
-          </Button>
-        }
-      >
-        <div className="space-y-3 text-xs text-[#64748B] leading-relaxed">
-          <p>
-            <strong className="text-[#172033]">Backend API:</strong>{' '}
-            {health
-              ? `Connected to ${health.service} (${health.version}) — status: ${health.status}.`
-              : 'Start uvicorn app.main:app in backend/ to verify live API status.'}
-          </p>
-          <p>
-            <strong className="text-[#172033]">Supabase Project:</strong>{' '}
-            {isSupabaseConfigured
-              ? `Connected to ${SUPABASE_PROJECT_ID} (37 PostgreSQL tables with RLS enabled).`
-              : 'Not configured in frontend/.env.'}
-          </p>
-        </div>
-      </Modal>
 
       <ConfirmationDialog
         open={resetConfirmOpen}

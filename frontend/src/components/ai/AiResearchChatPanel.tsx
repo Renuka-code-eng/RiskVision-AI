@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, Bot, Loader2, RefreshCw, Send, User } from 'lucide-react';
+import { ApiClientError } from '@/api/client';
 import { Badge, Button, Card, SectionHeader } from '@/components/common';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAiResearchChat, type TrustedSourceCitation } from '@/hooks/useRiskVisionApi';
@@ -208,23 +209,27 @@ export function AiResearchChatPanel({
             <div className="rounded-[10px] border border-[#DC2626]/30 bg-[#DC2626]/5 p-3 text-xs text-[#DC2626] space-y-2">
               <div className="flex items-center gap-1.5 font-semibold">
                 <AlertCircle className="h-3.5 w-3.5" />
-                AI response failed
+                {chatMutation.error instanceof ApiClientError &&
+                chatMutation.error.code === 'AI_PROVIDER_QUOTA_EXHAUSTED'
+                  ? 'OpenAI Provider Quota Exhausted'
+                  : 'AI response unavailable'}
               </div>
               <p className="text-[#475569]">
                 {chatMutation.error instanceof Error
                   ? chatMutation.error.message
                   : 'Unable to reach AI research service.'}
               </p>
-              {lastFailedQuestion && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void submitQuestion(lastFailedQuestion)}
-                >
-                  <RefreshCw className="h-3 w-3 mr-1" /> Retry
-                </Button>
-              )}
+              {lastFailedQuestion &&
+                (!(chatMutation.error instanceof ApiClientError) || chatMutation.error.retryable) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void submitQuestion(lastFailedQuestion)}
+                  >
+                    <RefreshCw className="h-3 w-3 mr-1" /> Retry
+                  </Button>
+                )}
             </div>
           )}
         </div>

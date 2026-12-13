@@ -8,6 +8,12 @@ from app.core.config import Settings, get_settings
 from app.schemas.domain import EconomicIndicatorResponse, MarketIndexResponse
 from app.services.domain_service import PublicReferenceService
 from app.services.intelligence_service import get_macro_indicators_feed
+from app.services.market_data import (
+    get_dashboard_market_summary,
+    get_historical_fluctuations_and_performance,
+    get_market_overview_data,
+    get_supported_market_symbols,
+)
 from app.utils.pagination import (
     PaginatedResponse,
     PaginationParams,
@@ -73,3 +79,51 @@ def read_macro_feed(
 ) -> dict:
     data = get_macro_indicators_feed(settings=settings, country=country)
     return {"success": True, **data}
+
+
+@router.get(
+    "/dashboard-summary",
+    summary="Fetch genuine benchmark indices, equity movers, and historical index curve for Dashboard",
+)
+def read_dashboard_summary(
+    period: str = Query(default="6M"),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    data = get_dashboard_market_summary(settings=settings, chart_period=period)
+    return {"success": True, "data": data}
+
+
+@router.get(
+    "/overview",
+    summary="Fetch genuine Indian and international market indices with attribution and timestamps",
+)
+def read_market_overview(
+    region: Optional[str] = Query(default="ALL"),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    data = get_market_overview_data(settings=settings, region=region)
+    return {"success": True, "data": data}
+
+
+@router.get(
+    "/history",
+    summary="Fetch historical OHLCV bars, fluctuation metrics, and multi-horizon performance summary",
+)
+def read_market_history(
+    symbol: str = Query(default="NIFTY50"),
+    exchange: str = Query(default="NSE"),
+    period: str = Query(default="3M"),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    data = get_historical_fluctuations_and_performance(
+        settings=settings, symbol=symbol, exchange=exchange, period=period
+    )
+    return {"success": True, "data": data}
+
+
+@router.get(
+    "/symbols",
+    summary="List supported Indian and international indices and stocks",
+)
+def read_supported_symbols(settings: Settings = Depends(get_settings)) -> dict:
+    return {"success": True, "data": get_supported_market_symbols(settings)}

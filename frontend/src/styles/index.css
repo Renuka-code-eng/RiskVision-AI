@@ -36,15 +36,17 @@
   }
 }
 
-.rv-card {
-  background-color: var(--rv-bg-surface);
-  border: 1px solid var(--rv-border);
-  border-radius: var(--rv-radius-md);
-  box-shadow: var(--rv-shadow-card);
-}
+@layer components {
+  .rv-card {
+    background-color: var(--rv-bg-surface);
+    border: 1px solid var(--rv-border);
+    border-radius: var(--rv-radius-md);
+    box-shadow: var(--rv-shadow-card);
+  }
 
-.rv-tabular {
-  font-variant-numeric: tabular-nums;
+  .rv-tabular {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 /* Subtle institutional scrollbars */

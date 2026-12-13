@@ -131,13 +131,30 @@ def assemble_stock_research_context(
     quant = get_stock_calculated_analytics(
         settings=settings, symbol=sym, exchange=exchange, period=period
     )
-    bars = quant["bars"]
-    closes = [b["close"] for b in bars]
-    ret_series = compute_returns_from_prices(closes)["returns"]
-    var_95 = compute_var(ret_series.tolist(), method="historical", confidence_level=0.95, portfolio_value=100_000.0)
-    es_95 = compute_expected_shortfall(
-        ret_series.tolist(), method="historical", confidence_level=0.95, portfolio_value=100_000.0
-    )
+    bars = quant.get("bars") or []
+    if len(bars) >= 3 and quant.get("available"):
+        closes = [b["close"] for b in bars]
+        ret_series = compute_returns_from_prices(closes)["returns"]
+        var_95 = compute_var(ret_series.tolist(), method="historical", confidence_level=0.95, portfolio_value=100_000.0)
+        es_95 = compute_expected_shortfall(
+            ret_series.tolist(), method="historical", confidence_level=0.95, portfolio_value=100_000.0
+        )
+        vol_summary = {
+            "annualized_volatility_percent": quant["volatility"]["annualized_volatility_percent"],
+            "period_volatility": quant["volatility"]["period_volatility"],
+        }
+        dd_summary = {
+            "max_drawdown_percent": quant["drawdown"]["max_drawdown_percent"],
+            "drawdown_start_date": quant["drawdown"]["drawdown_start_date"],
+            "trough_date": quant["drawdown"]["trough_date"],
+            "recovery_date": quant["drawdown"]["recovery_date"],
+            "recovery_duration_periods": quant["drawdown"]["recovery_duration_periods"],
+        }
+    else:
+        var_95 = None
+        es_95 = None
+        vol_summary = None
+        dd_summary = None
 
     news_all = get_news_feed(settings, limit=20)["items"]
     relevant_news = [
@@ -184,23 +201,16 @@ def assemble_stock_research_context(
             "observations": len(bars),
         },
         "quantitative_metrics": {
-            "performance": quant["performance"],
-            "volatility": {
-                "annualized_volatility_percent": quant["volatility"]["annualized_volatility_percent"],
-                "period_volatility": quant["volatility"]["period_volatility"],
-            },
-            "drawdown": {
-                "max_drawdown_percent": quant["drawdown"]["max_drawdown_percent"],
-                "drawdown_start_date": quant["drawdown"]["drawdown_start_date"],
-                "trough_date": quant["drawdown"]["trough_date"],
-                "recovery_date": quant["drawdown"]["recovery_date"],
-                "recovery_duration_periods": quant["drawdown"]["recovery_duration_periods"],
-            },
-            "sharpe": quant["sharpe"],
+            "available": bool(quant.get("available")),
+            "status_message": quant.get("status_message"),
+            "performance": quant.get("performance"),
+            "volatility": vol_summary,
+            "drawdown": dd_summary,
+            "sharpe": quant.get("sharpe"),
             "var_95_historical": var_95,
             "expected_shortfall_95_historical": es_95,
-            "liquidity": quant["liquidity"],
-            "composite_risk_score": quant["risk_score"],
+            "liquidity": quant.get("liquidity"),
+            "composite_risk_score": quant.get("risk_score"),
         },
         "macro_indicators": macro,
         "country_risk": country_risks,

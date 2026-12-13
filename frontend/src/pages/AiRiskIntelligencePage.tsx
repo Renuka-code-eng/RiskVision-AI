@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Sparkles } from 'lucide-react';
+import { ApiClientError } from '@/api/client';
 import {
   Badge,
   Button,
@@ -14,57 +15,49 @@ import {
 } from '@/components/common';
 import { AiInsightCard, AiResearchChatPanel, SourceCitationCard } from '@/components/ai';
 import {
+  useCountryRiskFeed,
   useGenerateDomainAiInsight,
+  useMacroIndicatorsFeed,
   type DomainAiEndpoint,
   type DomainInsightResponse,
 } from '@/hooks/useRiskVisionApi';
 
-const DOMAIN_BRIEFS: Record<
+const DOMAIN_META: Record<
   string,
-  { score: number; summary: string; facts: string[]; endpoint: DomainAiEndpoint; payload: Record<string, unknown> }
+  { title: string; summary: string; endpoint: DomainAiEndpoint; payload: Record<string, unknown> }
 > = {
   composite: {
-    score: 42,
+    title: 'Composite Market Baseline Monitor',
     summary:
-      'Overall risk baseline across Indian and US large-cap exposures. Click "Generate AI Risk Analysis" to run live OpenAI cross-domain synthesis over macro indicators and news.',
-    facts: [
-      'Macro & Market Baseline Loaded',
-      'Geopolitical Maritime Monitor Active',
-      'Credit Solvency & Liquidity Feeds Ready',
-      'Climate Physical vs Transition Separation Active',
-    ],
+      'Monitors backend quantitative risk metrics, live World Bank macroeconomic releases, and verified global event feeds. All figures below reflect live provider observations.',
     endpoint: 'market',
     payload: { region: 'GLOBAL' },
   },
   geopolitical: {
-    score: 68,
+    title: 'Geopolitical Risk Baseline Monitor',
     summary:
-      'Geopolitical transmission vectors across trade, maritime corridors, energy routes, and export licensing.',
-    facts: ['Red Sea & Strait maritime logistics monitor', 'Supply-chain & commodity exposure'],
+      'Tracks active international security, corridor, and tariff news events extracted from configured RSS/news sources with explicit geographic mapping.',
     endpoint: 'geopolitical',
     payload: {},
   },
   political: {
-    score: 46,
+    title: 'Political & Policy Baseline Monitor',
     summary:
-      'Policy, taxation, regulatory, and election developments retrieved from backend sovereign risk indicators.',
-    facts: ['Tax & regulatory review monitor', 'Sovereign policy transmission'],
+      'Monitors election, taxation, regulatory, and fiscal policy headlines retrieved from backend event providers.',
     endpoint: 'political',
     payload: {},
   },
   climate: {
-    score: 49,
+    title: 'Climate & Environmental Baseline Monitor',
     summary:
-      'Physical climate hazards (floods, heatwaves, water scarcity) separated from transition compliance & carbon policy risk.',
-    facts: ['Physical hazard monitor', 'Carbon & transition policy monitor'],
+      'Tracks live NASA EONET natural hazards and USGS seismic observations separated from transition compliance developments.',
     endpoint: 'climate',
     payload: {},
   },
   macro: {
-    score: 44,
+    title: 'Macro & Policy Baseline Monitor',
     summary:
-      'Central bank policy stance, CPI trajectory, and currency volatility retrieved from backend macro feeds.',
-    facts: ['RBI & Fed policy indicators', 'Inflation & FX stability monitor'],
+      'Monitors official World Bank CPI inflation and GDP growth observations alongside macroeconomic news coverage.',
     endpoint: 'market',
     payload: { region: 'IN & US' },
   },
@@ -75,16 +68,69 @@ export function AiRiskIntelligencePage() {
   const [aiByDomain, setAiByDomain] = React.useState<Record<string, DomainInsightResponse>>({});
   const domainMutation = useGenerateDomainAiInsight();
 
-  const active = DOMAIN_BRIEFS[domain] ?? DOMAIN_BRIEFS.composite;
+  const { data: countryResp } = useCountryRiskFeed();
+  const { data: macroResp } = useMacroIndicatorsFeed();
+
+  const active = DOMAIN_META[domain] ?? DOMAIN_META.composite;
   const live = aiByDomain[domain];
 
+  const liveBaselineFacts = React.useMemo(() => {
+    const facts: string[] = [];
+    const countries = countryResp?.items ?? [];
+    const macro = macroResp?.items ?? [];
+    if (macro.length > 0) {
+      facts.push(
+        ...macro.slice(0, 2).map((m) => `${m.name}: ${m.value}${m.unit} (${m.observation_date})`)
+      );
+    }
+    if (countries.length > 0) {
+      facts.push(
+        ...countries
+          .slice(0, 2)
+          .map((c) => `${c.country_name} Event Index: ${c.composite_risk_score}/100 (${c.risk_level})`)
+      );
+    }
+    if (facts.length === 0) {
+      facts.push('Live macro/event provider feeds queried — no active signals cached yet.');
+    }
+    return facts;
+  }, [countryResp?.items, macroResp?.items]);
+
+  const domainScore = React.useMemo(() => {
+    const countries = countryResp?.items ?? [];
+    if (countries.length === 0) return null;
+    if (domain === 'political') {
+      const vals = countries.map((c) => c.political_risk_score).filter((v) => v > 0);
+      return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+    }
+    if (domain === 'climate') {
+      const vals = countries.map((c) => c.climate_risk_score).filter((v) => v > 0);
+      return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+    }
+    if (domain === 'geopolitical') {
+      const vals = countries.map((c) => c.geopolitical_risk_score).filter((v) => v > 0);
+      return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+    }
+    return Math.round(
+      countries.reduce((a, b) => a + b.composite_risk_score, 0) / countries.length
+    );
+  }, [countryResp?.items, domain]);
+
   const handleRunDomainAi = async () => {
-    const res = await domainMutation.mutateAsync({
-      endpoint: active.endpoint,
-      payload: active.payload,
-    });
-    setAiByDomain((prev) => ({ ...prev, [domain]: res }));
+    try {
+      const res = await domainMutation.mutateAsync({
+        endpoint: active.endpoint,
+        payload: active.payload,
+      });
+      setAiByDomain((prev) => ({ ...prev, [domain]: res }));
+    } catch {
+      // Handled visually via domainMutation.isError
+    }
   };
+
+  const errObj = domainMutation.error;
+  const isQuotaError =
+    errObj instanceof ApiClientError && errObj.code === 'AI_PROVIDER_QUOTA_EXHAUSTED';
 
   return (
     <div className="space-y-6">
@@ -93,7 +139,7 @@ export function AiRiskIntelligencePage() {
         description="Cross-domain risk synthesis powered by grounded financial analytics and global event retrieval."
         badge={
           <Badge variant={live ? 'positive' : 'primary'}>
-            {live ? `${live.model_name} • ${live.insight.confidence_level.toUpperCase()}` : 'OpenAI Engine Ready'}
+            {live ? `${live.model_name} • ${live.insight.confidence_level.toUpperCase()}` : 'Baseline Monitor Active'}
           </Badge>
         }
         actions={
@@ -125,13 +171,17 @@ export function AiRiskIntelligencePage() {
 
       {domainMutation.isError && (
         <ErrorState
-          title="AI domain analysis failed"
+          title={isQuotaError ? 'OpenAI API Quota Exhausted' : 'AI domain analysis unavailable'}
           message={
-            domainMutation.error instanceof Error
-              ? domainMutation.error.message
+            errObj instanceof Error
+              ? errObj.message
               : 'OpenAI risk synthesis unavailable.'
           }
-          onRetry={() => void handleRunDomainAi()}
+          onRetry={
+            errObj instanceof ApiClientError && !errObj.retryable
+              ? undefined
+              : () => void handleRunDomainAi()
+          }
         />
       )}
 
@@ -139,21 +189,22 @@ export function AiRiskIntelligencePage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-8 space-y-5">
+          {/* Standard high-contrast light card for Baseline Monitor when AI hasn't run, hero card when AI briefing is live */}
           <AiInsightCard
-            variant="hero"
+            variant={live ? 'hero' : 'standard'}
             badgeLabel={live ? `${live.model_name} (${live.insight.confidence_level})` : 'Baseline Monitor'}
-            title={`AI ${domain.charAt(0).toUpperCase() + domain.slice(1)} Risk Briefing`}
-            subtitle={live ? live.subject : 'Grounded multi-factor risk interpretation'}
+            title={live ? `AI ${domain.charAt(0).toUpperCase() + domain.slice(1)} Risk Briefing` : active.title}
+            subtitle={live ? live.subject : 'Live backend facts & event feeds (high-contrast readable summary)'}
             summary={
               live
                 ? `${live.insight.executive_summary} ${live.insight.analytical_interpretation}`
                 : active.summary
             }
-            facts={live ? live.insight.factual_observations : active.facts}
+            facts={live ? live.insight.factual_observations : liveBaselineFacts}
             uncertaintyNote={
               live
                 ? `${live.insight.uncertainty_disclosure} ${live.disclaimer}`
-                : 'Click "Generate AI Risk Briefing" above to synthesize live retrieved news, events, and macro records.'
+                : 'Baseline Monitor displays observed backend metrics without AI narrative. Click "Generate AI Risk Briefing" when OpenAI API quota is active.'
             }
           />
 
@@ -192,12 +243,16 @@ export function AiRiskIntelligencePage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <Card className="flex flex-col items-center justify-center gap-3 py-6">
-              <SectionHeader title="Domain Risk Index" subtitle="Composite severity score" />
-              <RiskScoreIndicator score={active.score} size="lg" />
+              <SectionHeader title="Event-Derived Domain Score" subtitle="Observed feed severity" />
+              {domainScore != null ? (
+                <RiskScoreIndicator score={domainScore} size="lg" />
+              ) : (
+                <p className="text-xs text-[#64748B]">No live events scored in this domain yet.</p>
+              )}
             </Card>
 
             <Card className="space-y-3">
-              <SectionHeader title="Supporting Evidence Citations" subtitle="Retrieved source attribution" />
+              <SectionHeader title="Attached Feed Records" subtitle="Retrieved source attribution" />
               {live && live.source_citations.length > 0 ? (
                 live.source_citations.slice(0, 4).map((c, idx) => (
                   <SourceCitationCard

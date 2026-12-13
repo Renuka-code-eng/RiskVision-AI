@@ -24,13 +24,21 @@ export interface HealthStatusResponse {
 export class ApiClientError extends Error {
   status: number;
   code: string;
+  retryable: boolean;
   details?: unknown;
 
-  constructor(message: string, status: number, code = 'api_error', details?: unknown) {
+  constructor(
+    message: string,
+    status: number,
+    code = 'api_error',
+    details?: unknown,
+    retryable = false
+  ) {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
     this.code = code;
+    this.retryable = retryable;
     this.details = details;
   }
 }
@@ -63,23 +71,38 @@ async function request<T>(
   schema?: z.ZodType<T>
 ): Promise<T> {
   const headers = await getAuthHeaders();
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      ...headers,
-      ...(options.headers as Record<string, string> | undefined),
-    },
-  });
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 30000);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      signal: options.signal ?? controller.signal,
+      headers: {
+        ...headers,
+        ...(options.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch (err) {
+    window.clearTimeout(timer);
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiClientError('Request timed out while contacting API.', 504, 'REQUEST_TIMEOUT', undefined, true);
+    }
+    throw new ApiClientError('Network error while contacting RiskVision API.', 503, 'NETWORK_ERROR', undefined, true);
+  } finally {
+    window.clearTimeout(timer);
+  }
 
   const payload = await response.json().catch(() => null);
 
   if (!response.ok) {
     const errObj = payload?.error;
     throw new ApiClientError(
-      errObj?.message || `API request failed (${response.status})`,
+      errObj?.message || payload?.detail || `API request failed (${response.status})`,
       response.status,
       errObj?.code || 'http_error',
-      errObj?.details
+      errObj?.details,
+      Boolean(errObj?.retryable ?? response.status >= 500)
     );
   }
 

@@ -5,6 +5,13 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Prevent Vite from walking parent directories to unrelated global postcss.config files
+  // while keeping Tailwind v4 handled solely by @tailwindcss/vite.
+  css: {
+    postcss: {
+      plugins: [],
+    },
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -18,6 +25,7 @@ export default defineConfig({
           'ui-vendor': ['lucide-react', '@tanstack/react-query', 'react-hook-form', 'zod'],
           'charts-recharts': ['recharts'],
           'charts-lightweight': ['lightweight-charts'],
+          'maps-leaflet': ['leaflet'],
           supabase: ['@supabase/supabase-js'],
         },
       },

@@ -18,11 +18,13 @@ class AppException(Exception):
         status_code: int = status.HTTP_400_BAD_REQUEST,
         code: str = "app_error",
         details: object = None,
+        retryable: bool = False,
     ) -> None:
         self.message = message
         self.status_code = status_code
         self.code = code
         self.details = details
+        self.retryable = retryable
         super().__init__(message)
 
 
@@ -61,11 +63,14 @@ class ExternalServiceException(AppException):
         self,
         message: str = "Upstream service unavailable",
         code: str = "external_service_error",
+        status_code: int = status.HTTP_502_BAD_GATEWAY,
+        retryable: bool = True,
     ) -> None:
         super().__init__(
             message=message,
-            status_code=status.HTTP_502_BAD_GATEWAY,
+            status_code=status_code,
             code=code,
+            retryable=retryable,
         )
 
 
@@ -81,6 +86,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "error": {
                     "code": exc.code,
                     "message": exc.message,
+                    "retryable": exc.retryable,
                     "details": exc.details,
                 },
             },

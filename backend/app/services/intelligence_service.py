@@ -14,21 +14,17 @@ from app.calculations import (
 )
 from app.core.config import Settings
 from app.database.supabase_client import get_admin_supabase_client
-from app.integrations.base import ProviderError, ProviderMetadata
+from app.integrations.base import ProviderMetadata
 from app.integrations.normalizer import (
     deduplicate_records,
     normalize_global_event,
-    normalize_news_article,
 )
-from app.integrations.providers import (
-    ConfigurableMarketDataProvider,
-    ConfigurableNewsProvider,
-    FixtureClimateProvider,
-    FixtureCountryRiskProvider,
-    FixtureEconomicProvider,
-    FixtureGeopoliticalProvider,
-    FixturePoliticalProvider,
-)
+from app.services.climate.climate_service import fetch_real_climate_events
+from app.services.geopolitical.geopolitical_service import fetch_real_political_and_geo_events
+from app.services.market_data.base import MarketDataError
+from app.services.market_data.market_data_service import fetch_historical_live
+from app.services.news.news_service import fetch_real_news_articles
+from app.services.risk.risk_service import get_country_risk_summary, get_live_macro_indicators
 
 
 def build_freshness_meta(meta: ProviderMetadata, coverage: float = 1.0) -> Dict[str, Any]:
@@ -36,7 +32,11 @@ def build_freshness_meta(meta: ProviderMetadata, coverage: float = 1.0) -> Dict[
     warning = (
         None
         if meta.is_live and not meta.is_delayed
-        else "Delayed or sample fixture data displayed; verify against primary sources."
+        else (
+            "Live provider unavailable; displaying unavailable state."
+            if meta.provider_key.endswith("unavailable")
+            else "Delayed or exchange-EOD data displayed; verify against primary sources."
+        )
     )
     return {
         "last_updated_at": meta.retrieved_at.isoformat(),
@@ -61,25 +61,11 @@ def get_news_feed(
     date_to: Optional[str] = None,
     limit: int = 20,
 ) -> Dict[str, Any]:
-    """Fetch, normalize, deduplicate, and filter news articles with graceful provider fallback."""
-    provider = ConfigurableNewsProvider(settings)
-    meta = provider.metadata
-    warnings: List[str] = []
-
-    try:
-        raw_items = provider.fetch_articles(query=query, category=category, limit=limit)
-    except ProviderError as exc:
-        warnings.append(f"Primary news provider error ({exc}); falling back to empty/safe result.")
-        raw_items = []
-
-    normalized = [
-        item
-        for raw in raw_items
-        if (item := normalize_news_article(raw, meta)) is not None
-    ]
-    deduped, dups_removed = deduplicate_records(normalized, lambda r: str(r["source_url"]).lower())
-    if dups_removed > 0:
-        warnings.append(f"Deduplicated {dups_removed} duplicate article(s).")
+    """Fetch, normalize, deduplicate, and filter news articles independently of OpenAI."""
+    bundle = fetch_real_news_articles(settings, query=query, category=category, limit=limit)
+    meta = bundle["meta"]
+    warnings = list(bundle.get("warnings") or [])
+    deduped = bundle["items"]
 
     filtered = []
     for item in deduped:
@@ -119,20 +105,19 @@ def get_events_feed(
     sector: Optional[str] = None,
     verification_status: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Aggregate, normalize, and deduplicate political, geopolitical, and climate events."""
-    pol = FixturePoliticalProvider()
-    geo = FixtureGeopoliticalProvider()
-    cli = FixtureClimateProvider()
+    """Aggregate, normalize, and deduplicate live political, geopolitical, and climate events."""
+    pg = fetch_real_political_and_geo_events(settings)
+    cl = fetch_real_climate_events(settings)
+    warnings = list(pg.get("warnings") or []) + list(cl.get("warnings") or [])
 
     combined: List[Dict[str, Any]] = []
-    for raw in pol.fetch_political_events():
-        if norm := normalize_global_event(raw, pol.metadata):
+    for raw in pg["items"]:
+        if norm := normalize_global_event(raw, pg["meta"]):
+            norm["hazard_class"] = raw.get("hazard_class")
             combined.append(norm)
-    for raw in geo.fetch_geopolitical_events():
-        if norm := normalize_global_event(raw, geo.metadata):
-            combined.append(norm)
-    for raw in cli.fetch_climate_events():
-        if norm := normalize_global_event(raw, cli.metadata):
+    for raw in cl["items"]:
+        if norm := normalize_global_event(raw, cl["meta"]):
+            norm["hazard_class"] = raw.get("hazard_class")
             combined.append(norm)
 
     deduped, _ = deduplicate_records(combined, lambda r: f"{r['title'].lower()}|{r['event_timestamp'][:10]}")
@@ -141,7 +126,7 @@ def get_events_feed(
     for ev in deduped:
         if event_type and event_type != "all" and ev["event_type"] != event_type.lower():
             continue
-        if country and country != "all" and ev["country"].lower() != country.lower():
+        if country and country != "all" and country.lower() not in ev["country"].lower():
             continue
         if sector and sector != "all":
             if not any(sector.lower() in s.lower() for s in ev.get("affected_sectors", [])):
@@ -151,33 +136,32 @@ def get_events_feed(
                 continue
         filtered.append(ev)
 
+    active_meta = cl["meta"] if event_type == "climate" else pg["meta"]
     return {
         "items": filtered,
         "total": len(filtered),
-        "freshness": build_freshness_meta(geo.metadata),
-        "warnings": [],
+        "freshness": build_freshness_meta(active_meta),
+        "warnings": warnings,
     }
 
 
 def get_country_risks_feed(settings: Settings) -> Dict[str, Any]:
-    provider = FixtureCountryRiskProvider()
-    items = provider.fetch_country_risks()
+    bundle = get_country_risk_summary(settings)
     return {
-        "items": items,
-        "total": len(items),
-        "freshness": build_freshness_meta(provider.metadata),
-        "warnings": [],
+        "items": bundle["items"],
+        "total": len(bundle["items"]),
+        "freshness": build_freshness_meta(bundle["meta"]),
+        "warnings": bundle["warnings"],
     }
 
 
 def get_macro_indicators_feed(settings: Settings, country: str = "all") -> Dict[str, Any]:
-    provider = FixtureEconomicProvider()
-    items = provider.fetch_indicators(country=country)
+    bundle = get_live_macro_indicators(settings, country=country)
     return {
-        "items": items,
-        "total": len(items),
-        "freshness": build_freshness_meta(provider.metadata),
-        "warnings": [],
+        "items": bundle["items"],
+        "total": len(bundle["items"]),
+        "freshness": build_freshness_meta(bundle["meta"]),
+        "warnings": bundle["warnings"],
     }
 
 
@@ -188,29 +172,52 @@ def get_stock_calculated_analytics(
     period: str = "3M",
     benchmark_symbol: str = "NIFTY50",
 ) -> Dict[str, Any]:
-    """Fetch price history from market provider and execute Phase 4 backend quantitative calculations."""
-    provider = ConfigurableMarketDataProvider(settings)
-    meta = provider.metadata
-    warnings: List[str] = []
-
+    """Fetch price history from live market provider and execute Phase 4 quantitative calculations."""
     try:
-        bars = provider.fetch_historical_prices(symbol=symbol, exchange=exchange, period=period)
-        bench_bars = provider.fetch_historical_prices(
-            symbol=benchmark_symbol, exchange="NSE", period=period
-        )
-    except ProviderError as exc:
-        warnings.append(f"Live provider unavailable ({exc}); switching to labeled sample series.")
-        fallback = ConfigurableMarketDataProvider(Settings(MARKET_DATA_API_KEY=""))
-        meta = fallback.metadata
-        bars = fallback.fetch_historical_prices(symbol=symbol, exchange=exchange, period=period)
-        bench_bars = fallback.fetch_historical_prices(
-            symbol=benchmark_symbol, exchange="NSE", period=period
-        )
+        hist = fetch_historical_live(settings, symbol=symbol, exchange=exchange, period=period)
+    except MarketDataError as exc:
+        return {
+            "available": False,
+            "symbol": symbol.upper(),
+            "exchange": exchange.upper(),
+            "status_message": "Live market data unavailable",
+            "latest_price": None,
+            "previous_close": None,
+            "bars": [],
+            "performance": None,
+            "volatility": None,
+            "drawdown": None,
+            "sharpe": None,
+            "liquidity": None,
+            "risk_score": None,
+            "freshness": {
+                "last_updated_at": datetime.now(timezone.utc).isoformat(),
+                "provider_name": "Live Market Provider Unavailable",
+                "provider_key": "unavailable",
+                "data_period": period.upper(),
+                "data_coverage": 0.0,
+                "is_live": False,
+                "is_delayed": True,
+                "freshness_warning": str(exc),
+            },
+            "warnings": [str(exc)],
+        }
 
+    bench_exch = "NSE" if benchmark_symbol.upper() in ("NIFTY50", "SENSEX", "BANKNIFTY") else "SNP"
+    warnings: List[str] = list(hist.get("warnings") or [])
+    try:
+        bench_hist = fetch_historical_live(
+            settings, symbol=benchmark_symbol, exchange=bench_exch, period=period
+        )
+        bench_closes = [b["close"] for b in bench_hist["bars"]]
+    except MarketDataError as exc:
+        warnings.append(f"Benchmark comparison unavailable: {exc}")
+        bench_closes = None
+
+    bars = hist["bars"]
     closes = [b["close"] for b in bars]
     volumes = [b["volume"] for b in bars]
     timestamps = [b["timestamp"] for b in bars]
-    bench_closes = [b["close"] for b in bench_bars]
 
     perf = compute_performance(
         prices=closes, timestamps=timestamps, benchmark_prices=bench_closes
@@ -222,17 +229,28 @@ def get_stock_calculated_analytics(
     ret_res = compute_returns_from_prices(prices=closes, timestamps=timestamps)
     sharpe = compute_sharpe_ratio(ret_res["returns"])  # type: ignore[arg-type]
     liq = compute_liquidity_analytics(closes=closes, volumes=volumes)
+    beta_val = float(vol.get("beta") or 1.0)
     risk_score = compute_composite_risk_score(
         annualized_volatility_pct=float(vol["annualized_volatility_percent"]),  # type: ignore[arg-type]
         max_drawdown_magnitude_pct=float(dd["drawdown_magnitude_percent"]),  # type: ignore[arg-type]
-        beta=1.0,
+        beta=beta_val,
     )
 
     all_warnings = warnings + list(liq["warnings"]) + list(risk_score["warnings"])  # type: ignore[arg-type]
+    meta = ProviderMetadata(
+        provider_key=str(hist.get("provider_key") or "yahoo_finance"),
+        provider_name=str(hist.get("source") or "Market Data Provider"),
+        category="market_data",
+        is_live=hist.get("classification") != "mock",
+        is_delayed=bool(hist.get("is_delayed", True)),
+        data_period=period.upper(),
+    )
 
     return {
+        "available": True,
         "symbol": symbol.upper(),
-        "exchange": exchange.upper(),
+        "exchange": hist.get("exchange", exchange.upper()),
+        "currency": hist.get("currency", "INR"),
         "latest_price": closes[-1],
         "previous_close": closes[-2] if len(closes) >= 2 else closes[-1],
         "bars": bars,
