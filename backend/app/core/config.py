@@ -35,7 +35,12 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     DATABASE_URL: str = ""
 
-    # OpenAI (Phase 6 & 7)
+    # AI Provider Configuration (Default: Google Gemini)
+    AI_PROVIDER: str = "gemini"
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.8-flash"
+
+    # Legacy / Optional OpenAI Configuration (preserved for AI_PROVIDER=openai)
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
 
@@ -86,6 +91,13 @@ class Settings(BaseSettings):
     def is_mock_enabled(self) -> bool:
         """Return True ONLY when mock mode is explicitly opted into outside production."""
         return bool(self.ENABLE_MOCK_DATA) and self.active_environment.lower() != "production"
+
+    @property
+    def active_ai_model(self) -> str:
+        """Return the model name for the active configured AI provider."""
+        if (self.AI_PROVIDER or "gemini").strip().lower() == "openai":
+            return self.OPENAI_MODEL or "gpt-4o-mini"
+        return self.GEMINI_MODEL or "gemini-3.8-flash"
 
 
 @lru_cache

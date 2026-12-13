@@ -14,7 +14,7 @@ Never commit `.env`, `.env.local`, or production secret keys to GitHub. Copy the
 | `VITE_SUPABASE_ANON_KEY` | Optional | Legacy alias if project uses anon JWT instead of publishable key |
 | `VITE_SUPABASE_PROJECT_ID` | Optional | Supabase project reference ID |
 
-> **Security Rule:** Never place `OPENAI_API_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, or market/news API keys in any `VITE_*` variable.
+> **Security Rule:** Never place `GEMINI_API_KEY`, `OPENAI_API_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, or market/news API keys in any `VITE_*` variable.
 
 ---
 
@@ -30,8 +30,11 @@ Never commit `.env`, `.env.local`, or production secret keys to GitHub. Copy the
 | `SUPABASE_URL` | Yes | Supabase Project URL |
 | `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_ANON_KEY` | Yes | User-scoped RLS Supabase client key |
 | `SUPABASE_SECRET_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | Yes | Privileged server-only Supabase key (never sent to frontend) |
-| `OPENAI_API_KEY` | For AI features | OpenAI API secret key with active billing credits |
-| `OPENAI_MODEL` | Optional | Model identifier (`gpt-4o-mini` default) |
+| `AI_PROVIDER` | Yes | Active AI backend provider: `gemini` (default) or `openai` |
+| `GEMINI_API_KEY` | For AI features | Google Gemini API secret key (used by backend `google-genai` only) |
+| `GEMINI_MODEL` | Optional | Gemini model identifier (`gemini-3.8-flash` default) |
+| `OPENAI_API_KEY` | Optional | OpenAI secret key (only needed when `AI_PROVIDER=openai`) |
+| `OPENAI_MODEL` | Optional | OpenAI model identifier (`gpt-4o-mini` default) |
 | `MARKET_DATA_PROVIDER` | Optional | `yahoo` (default), `twelve_data`, `alpha_vantage`, or `financial_modeling_prep` |
 | `TWELVE_DATA_API_KEY` / `ALPHA_VANTAGE_API_KEY` / `FMP_API_KEY` | Optional | Dedicated commercial/freemium market provider keys |
 | `NEWS_DATA_PROVIDER` | Optional | `rss` (default) or `newsapi` |

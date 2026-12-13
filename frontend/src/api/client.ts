@@ -65,22 +65,37 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+const DEFAULT_TIMEOUT_MS = 30000;
+const AI_REQUEST_TIMEOUT_MS = 120000;
+
+function resolveTimeoutMs(path: string, explicitTimeoutMs?: number): number {
+  if (typeof explicitTimeoutMs === 'number' && explicitTimeoutMs > 0) {
+    return explicitTimeoutMs;
+  }
+  if (path.startsWith('/ai/') || path === '/reports/generate') {
+    return AI_REQUEST_TIMEOUT_MS;
+  }
+  return DEFAULT_TIMEOUT_MS;
+}
+
 async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestInit & { timeoutMs?: number } = {},
   schema?: z.ZodType<T>
 ): Promise<T> {
+  const { timeoutMs: explicitTimeoutMs, ...fetchOptions } = options;
   const headers = await getAuthHeaders();
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 30000);
+  const timeoutMs = resolveTimeoutMs(path, explicitTimeoutMs);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      signal: options.signal ?? controller.signal,
+      ...fetchOptions,
+      signal: fetchOptions.signal ?? controller.signal,
       headers: {
         ...headers,
-        ...(options.headers as Record<string, string> | undefined),
+        ...(fetchOptions.headers as Record<string, string> | undefined),
       },
     });
   } catch (err) {

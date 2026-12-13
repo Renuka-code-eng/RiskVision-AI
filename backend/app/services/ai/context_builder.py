@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Tuple
 
 from app.calculations import compute_expected_shortfall, compute_returns_from_prices, compute_var
 from app.core.config import Settings
-from app.integrations.openai_client import sanitize_untrusted_text
+from app.integrations.ai_common import sanitize_untrusted_text
 from app.services.intelligence_service import (
     get_country_risks_feed,
     get_events_feed,

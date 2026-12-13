@@ -7,7 +7,8 @@ from typing import Any, Dict, List, Optional
 from app.core.config import Settings
 from app.core.security import AuthenticatedUser
 from app.database.supabase_client import get_user_supabase_client
-from app.integrations.openai_client import OpenAIServiceClient, sanitize_untrusted_text
+from app.integrations.ai_common import sanitize_untrusted_text
+from app.integrations.ai_provider import get_ai_client
 from app.repositories.base import BaseRepository
 from app.services.ai.context_builder import assemble_stock_research_context
 from app.services.ai.prompt_templates import (
@@ -95,7 +96,7 @@ def ask_research_assistant(
         history_text=history_text,
     )
 
-    ai_client = OpenAIServiceClient(settings)
+    ai_client = get_ai_client(settings)
     parsed, usage_meta = ai_client.generate_structured(
         namespace=f"chat:{active_conv_id}",
         system_prompt=CORE_SAFETY_DIRECTIVE,

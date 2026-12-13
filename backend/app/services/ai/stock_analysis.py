@@ -6,7 +6,7 @@ from typing import Optional
 
 from app.core.config import Settings
 from app.database.supabase_client import get_admin_supabase_client
-from app.integrations.openai_client import OpenAIServiceClient
+from app.integrations.ai_provider import get_ai_client
 from app.services.ai.context_builder import assemble_stock_research_context
 from app.services.ai.prompt_templates import (
     CORE_SAFETY_DIRECTIVE,
@@ -40,7 +40,7 @@ def generate_ai_stock_analysis(
     context_json = json.dumps(context, default=str)
     user_prompt = build_stock_analysis_prompt(context_json)
 
-    ai_client = OpenAIServiceClient(settings)
+    ai_client = get_ai_client(settings)
     parsed, usage_meta = ai_client.generate_structured(
         namespace=f"stock_analysis:{symbol.upper()}:{exchange.upper()}:{period}",
         system_prompt=CORE_SAFETY_DIRECTIVE,
@@ -50,9 +50,8 @@ def generate_ai_stock_analysis(
     )
 
     citations = build_trusted_citations(relevant_news, relevant_events, symbol.upper())
-    coverage = float(
-        context["quantitative_metrics"]["composite_risk_score"].get("data_coverage", 1.0)
-    )
+    comp_score = context["quantitative_metrics"].get("composite_risk_score") or {}
+    coverage = float(comp_score.get("data_coverage", 1.0 if context["quantitative_metrics"].get("available") else 0.0))
 
     result = StockIntelligenceResponse(
         company=str(context["company_profile"]["company"]),

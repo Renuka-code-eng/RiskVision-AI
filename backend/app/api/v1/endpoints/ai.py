@@ -1,4 +1,4 @@
-"""AI conversations, grounded message storage, and Phase 6 OpenAI intelligence endpoints."""
+"""AI conversations, grounded message storage, and provider-agnostic AI intelligence endpoints (default: Google Gemini)."""
 
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.core.config import Settings, get_settings
 from app.core.security import AuthenticatedUser, get_optional_user, verify_bearer_token
 from app.database.supabase_client import get_user_supabase_client
-from app.integrations.openai_client import (
+from app.integrations.ai_common import (
     DAILY_TOKEN_QUOTA_PER_USER,
     MAX_REQUESTS_PER_MINUTE,
     check_user_rate_limit,
@@ -297,7 +297,8 @@ def get_ai_usage(
             today_tokens += tokens
     return ApiResponse(
         data={
-            "model": settings.OPENAI_MODEL,
+            "provider": settings.AI_PROVIDER,
+            "model": settings.active_ai_model,
             "total_calls": total_calls,
             "total_tokens": total_tokens,
             "today_tokens": today_tokens,

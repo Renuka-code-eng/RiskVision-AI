@@ -4,7 +4,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from app.core.config import Settings
-from app.integrations.openai_client import OpenAIServiceClient
+from app.integrations.ai_provider import get_ai_client
 from app.services.ai.prompt_templates import (
     CORE_SAFETY_DIRECTIVE,
     PROMPT_VERSION,
@@ -33,7 +33,7 @@ def run_domain_ai_insight(
     context_json = json.dumps(context, default=str)
     prompt = custom_prompt or build_domain_risk_prompt(domain, context_json)
 
-    ai_client = OpenAIServiceClient(settings)
+    ai_client = get_ai_client(settings)
     parsed, usage_meta = ai_client.generate_structured(
         namespace=f"domain:{domain}:{subject}",
         system_prompt=CORE_SAFETY_DIRECTIVE,

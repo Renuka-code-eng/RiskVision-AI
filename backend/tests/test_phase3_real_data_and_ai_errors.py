@@ -1,6 +1,7 @@
 """Tests for real-data validation, strict no-mock-data separation, OpenAI error mapping, and report generation."""
 
 from fastapi.testclient import TestClient
+from google.genai import errors as genai_errors
 import httpx
 from openai import (
     APIConnectionError,
@@ -14,6 +15,8 @@ import pytest
 
 from app.core.config import Settings
 from app.core.exceptions import AppException
+from app.integrations.ai_provider import get_ai_client
+from app.integrations.gemini_client import GeminiServiceClient
 from app.integrations.openai_client import OpenAIServiceClient
 from app.main import app
 from app.services.market_data.base import MarketDataError
@@ -156,3 +159,60 @@ def test_generate_report_preserves_quant_when_ai_quota_exhausted(monkeypatch: py
     assert data["ai_error"]["code"] == "AI_PROVIDER_QUOTA_EXHAUSTED"
     assert data["ai_error"]["retryable"] is False
     assert data["quantitative_metrics"]["available"] is True
+
+
+def test_ai_provider_factory_switches_between_gemini_and_openai() -> None:
+    gem_client = get_ai_client(
+        Settings(AI_PROVIDER="gemini", GEMINI_API_KEY="gem-dummy", GEMINI_MODEL="gemini-3.8-flash")
+    )
+    assert isinstance(gem_client, GeminiServiceClient)
+    assert gem_client.model == "gemini-3.8-flash"
+
+    oai_client = get_ai_client(
+        Settings(AI_PROVIDER="openai", OPENAI_API_KEY="oai-dummy", OPENAI_MODEL="gpt-4o-mini")
+    )
+    assert isinstance(oai_client, OpenAIServiceClient)
+    assert oai_client.model == "gpt-4o-mini"
+
+    with pytest.raises(AppException) as bad_prov:
+        get_ai_client(Settings(AI_PROVIDER="unknown_llm"))
+    assert bad_prov.value.status_code == 422
+    assert bad_prov.value.code == "AI_PROVIDER_UNSUPPORTED"
+
+
+def test_gemini_error_status_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic import BaseModel
+
+    class DummyOut(BaseModel):
+        answer: str
+
+    gem_client = GeminiServiceClient(
+        Settings(AI_PROVIDER="gemini", GEMINI_API_KEY="gem-dummy", GEMINI_MODEL="gemini-3.8-flash")
+    )
+
+    cases = [
+        (genai_errors.ClientError(401, {"error": {"message": "API key not valid", "status": "UNAUTHENTICATED"}}), 401, "AI_PROVIDER_AUTH_FAILED", False),
+        (genai_errors.ClientError(403, {"error": {"message": "Forbidden", "status": "PERMISSION_DENIED"}}), 403, "AI_PROVIDER_FORBIDDEN", False),
+        (genai_errors.ClientError(404, {"error": {"message": "Model not found", "status": "NOT_FOUND"}}), 503, "AI_MODEL_UNAVAILABLE", False),
+        (genai_errors.ClientError(400, {"error": {"message": "Invalid schema", "status": "INVALID_ARGUMENT"}}), 422, "AI_INVALID_REQUEST", False),
+        (genai_errors.ClientError(429, {"error": {"message": "You exceeded your current quota billing", "status": "RESOURCE_EXHAUSTED"}}), 429, "AI_PROVIDER_QUOTA_EXHAUSTED", False),
+        (genai_errors.ServerError(503, {"error": {"message": "Service unavailable", "status": "UNAVAILABLE"}}), 503, "AI_PROVIDER_UNAVAILABLE", True),
+        (genai_errors.ServerError(504, {"error": {"message": "Deadline exceeded", "status": "DEADLINE_EXCEEDED"}}), 504, "AI_PROVIDER_TIMEOUT", True),
+    ]
+
+    for idx, (exc_obj, exp_status, exp_code, exp_retry) in enumerate(cases):
+        def raise_gem(*args, _e=exc_obj, **kwargs):
+            raise _e
+
+        monkeypatch.setattr(gem_client.client.models, "generate_content", raise_gem)
+        with pytest.raises(AppException) as caught:
+            gem_client.generate_structured(
+                namespace="gem_test",
+                system_prompt="sys",
+                user_prompt=f"gem-prompt-{idx}",
+                response_model=DummyOut,
+                use_cache=False,
+            )
+        assert caught.value.status_code == exp_status
+        assert caught.value.code == exp_code
+        assert caught.value.retryable is exp_retry

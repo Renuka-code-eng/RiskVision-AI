@@ -4,7 +4,7 @@ import json
 from typing import Optional
 
 from app.core.config import Settings
-from app.integrations.openai_client import sanitize_untrusted_text
+from app.integrations.ai_common import sanitize_untrusted_text
 from app.services.ai.domain_helper import run_domain_ai_insight
 from app.services.ai.prompt_templates import build_news_impact_prompt
 from app.services.ai.response_validation import DomainInsightResponse

@@ -83,7 +83,7 @@ def update_report(
 @router.post(
     "/generate",
     response_model=ApiResponse[Dict[str, Any]],
-    summary="Generate a quantitative risk report with optional OpenAI commentary (graceful fallback on AI outage)",
+    summary="Generate a quantitative risk report with optional AI commentary (graceful fallback on AI outage)",
 )
 def generate_risk_report(
     payload: GenerateReportRequest,
